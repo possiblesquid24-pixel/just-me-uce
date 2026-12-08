@@ -1,0 +1,696 @@
+"use strict";
+// BCD Official Ranking Room — organizer dashboard.
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const S = { page: "home", status: null, comp: null, tab: "basics", entries: [], sel: null, lib: null };
+const ini = (n) => (n || "?").split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+const ago = (t) => { if (!t) return "—"; const s = Date.now() / 1000 - t; return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : new Date(t * 1000).toLocaleDateString(); };
+
+async function api(path, opt = {}) {
+  const o = { method: opt.method || "GET", headers: {} };
+  if (opt.form) o.body = opt.form;
+  else if (opt.raw) { o.body = opt.raw; o.headers["Content-Type"] = "application/octet-stream"; }
+  else if (opt.body !== undefined) { o.body = JSON.stringify(opt.body); o.headers["Content-Type"] = "application/json"; }
+  const r = await fetch(path, o);
+  const ct = r.headers.get("content-type") || "";
+  const data = ct.includes("json") ? await r.json() : await r.text();
+  if (!r.ok) throw new Error((data && data.detail) || r.statusText);
+  return data;
+}
+function toast(msg, ms = 2200) { const t = $("#toast"); t.textContent = msg; t.classList.add("on"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("on"), ms); }
+async function guard(fn) { try { return await fn(); } catch (e) { toast(e.message, 4500); } }
+async function copy(text, what = "Copied") {
+  try { await navigator.clipboard.writeText(text); }
+  catch (e) { const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+  toast(what);
+}
+function modal(html, wide) { $("#mbox").innerHTML = html; $("#mbox").style.width = wide ? "min(1100px,96vw)" : ""; $("#modal").classList.remove("hidden"); }
+function closeModal() { $("#modal").classList.add("hidden"); $$("#mbox video").forEach((v) => v.pause()); }
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal") closeModal(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+function confirmBox(title, text, ok = "OK", danger) {
+  return new Promise((res) => {
+    modal(`<h2>${esc(title)}</h2><p class="note">${esc(text)}</p><div class="foot"><button class="ghost" id="cb0">Cancel</button><button class="${danger ? "danger" : "primary"}" id="cb1">${esc(ok)}</button></div>`);
+    $("#cb0").onclick = () => { closeModal(); res(false); };
+    $("#cb1").onclick = () => { closeModal(); res(true); };
+  });
+}
+
+// ------------------------------------------------------------------ navigation & status
+function go(p) { location.hash = p; }
+window.addEventListener("hashchange", route);
+function route() {
+  const h = location.hash.slice(1) || "home";
+  const [page, arg] = h.split("/");
+  S.page = page;
+  $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.p === page || (page === "comp" && a.dataset.p === "competitions")));
+  const fn = { home, library, competitions, comp: () => compEditor(+arg), participants, results: () => results(+arg || 0), settings }[page] || home;
+  fn();
+}
+$$("#nav a").forEach((a) => (a.onclick = () => go(a.dataset.p)));
+
+async function poll() {
+  try { S.status = await api("/api/status"); } catch (e) { return; }
+  const t = S.status.tunnel;
+  const label = { online: "Public link is ON", starting: "Starting public link…", reconnecting: "Reconnecting…", error: "Public link problem", off: "Public link is OFF" }[t.state] || t.state;
+  $("#linkbox").innerHTML = `<div class="st"><span class="dot ${t.state}"></span>${label}</div>
+    ${t.url ? `<code>${esc(t.url)}</code>` : t.error ? `<div class="note" style="color:var(--bad);margin-bottom:8px">${esc(t.error)}</div>` : `<div class="note" style="margin-bottom:8px">Participants can't connect until this is on.</div>`}
+    <div class="row"><button class="small ghost" id="lbr">Restart link</button></div>`;
+  $("#lbr").onclick = () => guard(async () => { await api("/api/tunnel/restart", { method: "POST" }); toast("Restarting the public link…"); setTimeout(poll, 1500); });
+  if (S.page === "home" && $("#herostate")) home(true);
+}
+setInterval(poll, 5000);
+
+// ------------------------------------------------------------------ thumbnails (made in this browser from each clip)
+const THUMBS = { running: false, done: 0, total: 0 };
+async function makeThumbs() {
+  if (THUMBS.running) return;
+  THUMBS.running = true;
+  try {
+    const list = await api("/api/media/needs_thumbs");
+    THUMBS.total = list.length; THUMBS.done = 0;
+    for (const m of list) {
+      paintThumbProgress();
+      try {
+        const { url } = await MegaClip.load(m, `/v/${m.id}`);
+        const blob = await frameOf(url);
+        await api(`/api/media/${m.id}/thumb?w=${blob.w}&h=${blob.h}&duration=${blob.d}`, { method: "POST", raw: blob.blob });
+      } catch (e) {
+        console.warn("thumbnail failed", m.name, e);
+        if (String(e).includes("decode")) await api(`/api/media/${m.id}/unplayable`, { method: "POST", body: {} }).catch(() => {});
+      }
+      THUMBS.done++;
+    }
+  } finally { THUMBS.running = false; paintThumbProgress(); }
+  if (THUMBS.total && S.page === "library") library();
+}
+function frameOf(url) {
+  return new Promise((resolve, reject) => {
+    const v = document.createElement("video");
+    v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+    const to = setTimeout(() => reject(new Error("timeout")), 20000);
+    v.onerror = () => { clearTimeout(to); reject(new Error("decode: this clip doesn't play in browsers")); };
+    v.onloadedmetadata = () => { v.currentTime = Math.min(1, (v.duration || 2) / 3); };
+    v.onseeked = () => {
+      const w = v.videoWidth, h = v.videoHeight, k = Math.min(1, 480 / Math.max(w, h));
+      const c = document.createElement("canvas"); c.width = Math.round(w * k); c.height = Math.round(h * k);
+      c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+      c.toBlob((b) => { clearTimeout(to); resolve({ blob: b, w, h, d: Math.round((v.duration || 0) * 10) / 10 }); }, "image/jpeg", 0.82);
+    };
+  });
+}
+function paintThumbProgress() {
+  const el = $("#thumbprog");
+  if (!el) return;
+  el.innerHTML = THUMBS.running ? `<span class="spin"></span> Making thumbnails ${THUMBS.done}/${THUMBS.total}…` : "";
+}
+
+// ------------------------------------------------------------------ HOME
+async function home(soft) {
+  if (!S.status) await poll();
+  const st = S.status, c = st.counts, t = st.tunnel;
+  const comps = soft && S._homeComps ? S._homeComps : await api("/api/competitions");
+  S._homeComps = comps;
+  const steps = [
+    ["Add your videos", "Paste your Mega folder link in Library (or add files from this PC).", c.media > 0, "library"],
+    ["Create a competition", "Pick entries, choose clips, build the bracket.", c.competitions > 0, "competitions"],
+    ["Publish it", "Check the preview, then publish.", comps.some((x) => x.status !== "draft"), "competitions"],
+    ["Invite people", "Add names and send each person their own link.", c.participants > 0, "participants"],
+  ];
+  $("#main").innerHTML = `
+    <div class="head"><div><h1>Welcome back</h1><div class="sub">Season ${esc(st.season.name)} · version ${esc(st.version)}</div></div>
+      <div class="row"><button class="primary" id="newc">+ New competition</button></div></div>
+    <div class="hero" id="herostate">
+      <div class="grow"><div class="row"><span class="dot ${t.state}"></span><span class="big">${t.state === "online" ? "Your public link is on" : t.state === "error" ? "The public link has a problem" : "Starting your public link…"}</span></div>
+        ${t.url ? `<code>${esc(t.url)}</code><div class="note">Participants' links all start with this address. Keep this app open while people vote.
+          ${t.previous_url && c.participants ? `<br><b style="color:var(--warn)">The address changed since last time</b> — re-send links from <a onclick="go('participants')">Participants</a>.` : ""}</div>`
+          : `<div class="note" style="margin-top:8px">${esc(t.error || "This takes 5–20 seconds after the app starts. Your PC needs internet.")}</div>`}</div>
+      <div class="row">${t.url ? `<button class="ghost" id="cp">Copy address</button>` : ""}<button class="ghost" onclick="go('participants')">Invite people</button></div>
+    </div>
+    <div class="grid g4" style="margin-top:16px">
+      <div class="tile"><b>${c.registered}<span style="font-size:15px;color:var(--mute)"> / ${c.participants}</span></b><span>joined / invited</span></div>
+      <div class="tile"><b>${comps.filter((x) => x.status === "published").length}</b><span>competitions live</span></div>
+      <div class="tile"><b>${c.submitted}</b><span>brackets submitted</span></div>
+      <div class="tile"><b>${c.active_now}</b><span>voting right now</span></div>
+    </div>
+    <h3>GETTING STARTED</h3>
+    <div class="steps">${steps.map((s, i) => `<div class="step ${s[2] ? "done" : ""}"><div class="n">${s[2] ? "✓" : i + 1}</div>
+      <div class="grow"><b>${s[0]}</b><span>${s[1]}</span></div><button class="small ghost" onclick="go('${s[3]}')">Open</button></div>`).join("")}</div>
+    ${comps.length ? `<h3>COMPETITIONS</h3><div class="grid g3">${comps.slice(0, 6).map(compCard).join("")}</div>` : ""}`;
+  if ($("#cp")) $("#cp").onclick = () => copy(t.url, "Address copied");
+  $("#newc").onclick = newComp;
+}
+function compCard(x) {
+  const p = x.started ? Math.round((100 * x.submitted) / Math.max(1, x.started)) : 0;
+  return `<div class="panel" style="cursor:pointer" onclick="go('comp/${x.id}')"><div class="row"><b class="grow">${esc(x.name)}</b>
+    <span class="pill ${x.status}">${x.status === "published" ? "LIVE" : x.status.toUpperCase()}</span></div>
+    <div class="sub" style="margin:6px 0 10px">${x.entries} entries · ${x.started} voting · ${x.submitted} submitted</div>
+    <div class="mini"><i style="width:${p}%"></i></div></div>`;
+}
+async function newComp() {
+  modal(`<h2>New competition</h2><div class="grid"><input id="nc-name" placeholder="Name, e.g. Best Dunk of 2026" maxlength="80">
+    <textarea id="nc-desc" rows="3" placeholder="Short description participants will see (optional)"></textarea></div>
+    <div class="foot"><button class="ghost" onclick="closeModal()">Cancel</button><button class="primary" id="nc-go">Create</button></div>`);
+  $("#nc-name").focus();
+  $("#nc-go").onclick = () => guard(async () => {
+    const c = await api("/api/competitions", { method: "POST", body: { name: $("#nc-name").value || "New competition", description: $("#nc-desc").value } });
+    closeModal(); S.tab = "entries"; go(`comp/${c.id}`);
+  });
+}
+
+// ------------------------------------------------------------------ LIBRARY
+async function library() {
+  const [sources, entries, loose] = await Promise.all([api("/api/sources"), api("/api/entries"), api("/api/media?unassigned=1")]);
+  S.entriesAll = entries;
+  $("#main").innerHTML = `
+    <div class="head"><div><h1>Library</h1><div class="sub">Entries and clips you can reuse in any competition. Your files stay on Mega.</div></div>
+      <div class="row"><span id="thumbprog" class="sub"></span><button class="ghost" id="newe">+ New entry</button></div></div>
+    <div class="two">
+      <div class="panel"><h2>Mega folders</h2>
+        <div class="note" style="margin-bottom:10px">In Mega: right-click your <b>Ranking Room</b> folder → <b>Share link</b> → copy (keep the key). Each subfolder becomes an entry; its clips become that entry's videos.</div>
+        <div class="row"><input id="mlink" class="grow" placeholder="https://mega.nz/folder/…#…" style="flex:1;min-width:220px"><button class="primary" id="madd">Add</button></div>
+        <div id="srcs" style="margin-top:12px">${sources.filter((s) => s.kind === "mega").map((s) => `<div class="li" style="margin-bottom:6px"><div class="grow"><b>${esc(s.label || "Mega link")}</b>
+          <span>${s.sync_report ? `${s.sync_report.files} files · ${s.sync_report.new_entries || 0} new entries last time · ${s.sync_report.missing || 0} missing` : ""} · synced ${ago(s.last_sync_at)}</span></div>
+          <button class="small ghost" data-sync="${s.id}">Refresh from Mega</button><button class="small ghost" data-delsrc="${s.id}">Remove</button></div>`).join("") || `<div class="sub">No Mega links yet.</div>`}</div>
+      </div>
+      <div class="panel"><h2>Add files from this PC</h2>
+        <div class="drop" id="drop">Drop images or MP4 videos here, or <a id="pick">choose files</a><input type="file" id="files" multiple accept="video/mp4,video/quicktime,video/webm,image/*" class="hidden"></div>
+        <div class="note" style="margin-top:8px">Clips on Mega are best: participants then load them from Mega, not from your PC.</div></div>
+    </div>
+    <h3>ENTRIES (${entries.length})</h3>
+    <div class="row" style="margin-bottom:12px"><input id="eq" placeholder="Search entries" style="max-width:320px"></div>
+    <div class="cards" id="ecards">${entries.map(entryCard).join("") || `<div class="empty">No entries yet. Add a Mega folder, or create one with “+ New entry”.</div>`}</div>
+    ${loose.length ? `<h3>CLIPS NOT IN ANY ENTRY (${loose.length})</h3><div class="note" style="margin-bottom:10px">Click a clip to preview it, make it its own entry (an individual play), or add it to an entry.</div>
+      <div class="clips">${loose.map((m) => clipHTML(m)).join("")}</div>` : ""}`;
+  paintThumbProgress();
+  $("#madd").onclick = () => guard(async () => {
+    $("#madd").disabled = true; $("#madd").innerHTML = `<span class="spin"></span> Reading Mega…`;
+    try { const r = await api("/api/sources", { method: "POST", body: { url: $("#mlink").value } });
+      toast(`Found ${r.report.files} files · ${r.report.new_entries} new entries`); } finally { library(); makeThumbs(); }
+  });
+  $$("[data-sync]").forEach((b) => (b.onclick = () => guard(async () => { b.innerHTML = `<span class="spin"></span>`; const r = await api(`/api/sources/${b.dataset.sync}/sync`, { method: "POST" });
+    toast(`${r.files} files · ${r.new_media} new clips · ${r.new_entries} new entries`); library(); makeThumbs(); })));
+  $$("[data-delsrc]").forEach((b) => (b.onclick = async () => { if (await confirmBox("Remove this Mega link?", "Its clips will be marked missing. Entries and past results are kept.", "Remove", true)) guard(async () => { await api(`/api/sources/${b.dataset.delsrc}`, { method: "DELETE" }); library(); }); }));
+  $("#newe").onclick = () => entryModal(null);
+  $$("#ecards .ecard").forEach((c) => (c.onclick = () => entryModal(+c.dataset.e)));
+  $$(".clip[data-m]").forEach((c) => (c.onclick = () => clipModal(loose.find((m) => m.id === +c.dataset.m))));
+  $("#eq").oninput = () => { const q = $("#eq").value.toLowerCase(); $$("#ecards .ecard").forEach((c) => c.classList.toggle("hidden", !c.textContent.toLowerCase().includes(q))); };
+  const drop = $("#drop"), files = $("#files");
+  $("#pick").onclick = () => files.click();
+  files.onchange = () => uploadFiles(files.files);
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("on"); };
+  drop.ondragleave = () => drop.classList.remove("on");
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("on"); uploadFiles(e.dataTransfer.files); };
+  makeThumbs();
+}
+async function uploadFiles(list, entryId) {
+  if (!list || !list.length) return;
+  const fd = new FormData();
+  [...list].forEach((f) => fd.append("files", f));
+  fd.append("entry_id", entryId || 0);
+  toast(`Adding ${list.length} file(s)…`, 6000);
+  const r = await guard(() => api("/api/upload", { method: "POST", form: fd }));
+  if (r) { toast(`${r.media_ids.length} added${r.errors.length ? " · " + r.errors.join(" ") : ""}`, r.errors.length ? 7000 : 2500); }
+  if (entryId) entryModal(entryId); else library();
+  makeThumbs();
+}
+function entryCard(e) {
+  const th = (e.media.find((m) => m.id === e.thumb_media_id && m.thumb) || e.media.find((m) => m.thumb) || {}).thumb;
+  return `<div class="ecard" data-e="${e.id}"><div class="th">${th ? `<img src="${th}" loading="lazy" alt="">` : `<div class="ini">${esc(ini(e.name))}</div>`}
+    <span class="cnt">${e.media.length} clip${e.media.length === 1 ? "" : "s"}</span></div>
+    <div class="bd"><b>${esc(e.name)}</b><span>${e.kind === "play" ? "Single play" + (e.parent_name ? " · " + esc(e.parent_name) : "") : "Person / subject"}${e.used_in ? ` · in ${e.used_in} comp.` : ""}</span></div></div>`;
+}
+function clipHTML(m, opts = {}) {
+  return `<div class="clip ${opts.on ? "on" : ""} ${opts.off ? "off" : ""}" data-m="${m.id}" title="${esc(m.name)}">
+    <div class="th">${m.thumb ? `<img src="${m.thumb}" loading="lazy" alt="">` : `<span class="sub" style="font-size:11px">${m.kind === "image" ? "image" : "no preview yet"}</span>`}</div>
+    ${opts.badge ? `<span class="badge">${esc(opts.badge)}</span>` : ""}${m.playable === 0 ? `<span class="warn" title="This clip won't play in browsers">!</span>` : ""}
+    <div class="nm">${esc(m.description || m.name)}</div></div>`;
+}
+async function playInto(box, m) {
+  box.innerHTML = `<div class="sub" style="padding:40px;text-align:center"><span class="spin"></span> Loading…</div>`;
+  try {
+    const { url, via } = await MegaClip.load(m, `/v/${m.id}`);
+    box.innerHTML = m.kind === "image" ? `<img src="${url}" style="max-width:100%;max-height:60vh;border-radius:12px">` :
+      `<video src="${url}" controls autoplay muted loop playsinline style="max-width:100%;max-height:60vh;border-radius:12px;background:#000"></video>`;
+    box.insertAdjacentHTML("beforeend", `<div class="sub" style="margin-top:6px">Loaded from ${via === "mega" ? "Mega" : "this PC"}</div>`);
+  } catch (e) { box.innerHTML = `<div class="probs">This clip could not be loaded: ${esc(e.message)}</div>`; }
+}
+function clipModal(m) {
+  const ents = S.entriesAll || [];
+  modal(`<h2>${esc(m.description || m.name)}</h2><div class="sub" style="margin-bottom:12px">${esc(m.name)} · ${m.size ? (m.size / 1e6).toFixed(1) + " MB" : ""}${m.duration ? " · " + m.duration + " s" : ""}</div>
+    <div id="pv" style="text-align:center"></div>
+    <div class="row" style="margin-top:16px"><button class="primary" id="asent">Make it its own entry</button>
+      <select id="toent" style="max-width:260px"><option value="">Add to an entry…</option>${ents.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select>
+      <span class="grow"></span><button class="ghost" onclick="closeModal()">Close</button></div>`);
+  playInto($("#pv"), m);
+  $("#asent").onclick = () => guard(async () => { const e = await api(`/api/media/${m.id}/as_entry`, { method: "POST", body: {} }); closeModal(); toast("Entry created"); library(); entryModal(e.id); });
+  $("#toent").onchange = () => guard(async () => { await api(`/api/entries/${$("#toent").value}/media`, { method: "POST", body: { media_ids: [m.id] } }); closeModal(); toast("Added"); library(); });
+}
+async function entryModal(id) {
+  const e = id ? (await api("/api/entries?inactive=1")).find((x) => x.id === id) : { name: "", description: "", kind: "subject", media: [], stats: {} };
+  const loose = await api("/api/media?unassigned=1");
+  const parents = (S.entriesAll || []).filter((x) => x.kind === "subject" && x.id !== id);
+  const kv = Object.entries(e.stats || {});
+  modal(`<h2>${id ? "Edit entry" : "New entry"}</h2>
+    <div class="grid g2"><div><h3 style="margin-top:0">NAME</h3><input id="e-name" value="${esc(e.name)}" maxlength="80" placeholder="e.g. Luka Dončić"></div>
+      <div><h3 style="margin-top:0">TYPE</h3><select id="e-kind"><option value="subject">Person / subject (several clips)</option><option value="play">Single play (one specific clip)</option></select></div></div>
+    <div id="e-parent-row" class="${e.kind === "play" ? "" : "hidden"}"><h3>BELONGS TO (optional)</h3><select id="e-parent"><option value="">—</option>${parents.map((p) => `<option value="${p.id}" ${p.id === e.parent_entry_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>
+    <h3>DESCRIPTION (optional, shown under the name)</h3><textarea id="e-desc" rows="2" maxlength="300">${esc(e.description)}</textarea>
+    <h3>STATISTICS (optional · e.g. Points 28.4)</h3><div id="kv">${kv.map(([k, v]) => kvRow(k, v)).join("")}</div><button class="small ghost" id="kvadd">+ Add a statistic</button>
+    ${id ? `<h3>CLIPS (${e.media.length}) · click to preview · ★ = cover picture</h3>
+      <div class="clips" id="eclips">${e.media.map((m) => clipHTML(m, { badge: m.id === e.thumb_media_id ? "★ cover" : "" })).join("") || `<div class="sub">No clips. Text-only entries work too.</div>`}</div>
+      <div class="row" style="margin-top:10px"><select id="addclip" style="max-width:320px"><option value="">+ Add a clip from the library…</option>${loose.map((m) => `<option value="${m.id}">${esc(m.description || m.name)}</option>`).join("")}</select>
+      <button class="small ghost" id="upl">+ Add files from this PC</button><input type="file" id="efiles" multiple class="hidden" accept="video/mp4,video/quicktime,video/webm,image/*"></div>` : ""}
+    <div class="foot">${id ? `<button class="danger" id="e-del">${e.active ? "Hide from library" : "Show in library"}</button><span class="grow"></span>` : ""}
+      <button class="ghost" onclick="closeModal()">Cancel</button><button class="primary" id="e-save">Save</button></div>`);
+  $("#e-kind").value = e.kind;
+  $("#e-kind").onchange = () => $("#e-parent-row").classList.toggle("hidden", $("#e-kind").value !== "play");
+  $("#kvadd").onclick = () => $("#kv").insertAdjacentHTML("beforeend", kvRow("", ""));
+  $("#kv").onclick = (ev) => { if (ev.target.dataset.x) ev.target.closest(".kv").remove(); };
+  const collect = () => {
+    const stats = {};
+    $$("#kv .kv").forEach((r) => { const [k, v] = $$("input", r).map((i) => i.value.trim()); if (k) stats[k] = v; });
+    Object.keys(e.stats || {}).forEach((k) => { if (!(k in stats)) stats[k] = ""; });
+    return { name: $("#e-name").value.trim(), description: $("#e-desc").value.trim(), kind: $("#e-kind").value,
+      parent_entry_id: $("#e-kind").value === "play" ? (+$("#e-parent").value || null) : null, stats };
+  };
+  $("#e-save").onclick = () => guard(async () => {
+    const body = collect();
+    if (!body.name) return toast("Give the entry a name");
+    if (id) await api(`/api/entries/${id}`, { method: "PUT", body });
+    else { const n = await api("/api/entries", { method: "POST", body }); await api(`/api/entries/${n.id}`, { method: "PUT", body: { stats: body.stats } }); }
+    closeModal(); toast("Saved"); if (S.page === "library") library(); else if (S.page === "comp") compEditor(S.comp.id);
+  });
+  if (!id) return;
+  $("#e-del").onclick = () => guard(async () => { await api(`/api/entries/${id}`, { method: "PUT", body: { active: e.active ? 0 : 1 } }); closeModal(); library(); });
+  $("#addclip").onchange = () => guard(async () => { await api(`/api/entries/${id}/media`, { method: "POST", body: { media_ids: [+$("#addclip").value] } }); entryModal(id); });
+  $("#upl").onclick = () => $("#efiles").click();
+  $("#efiles").onchange = () => uploadFiles($("#efiles").files, id);
+  $$("#eclips .clip").forEach((c) => (c.onclick = () => {
+    const m = e.media.find((x) => x.id === +c.dataset.m);
+    modal(`<h2>${esc(m.description || m.name)}</h2><div id="pv" style="text-align:center"></div>
+      <div class="row" style="margin-top:14px"><button class="ghost" id="cov">★ Use as cover picture</button><button class="ghost" id="own">Make it its own entry</button>
+      <button class="danger" id="rm">Remove from this entry</button><span class="grow"></span><button class="ghost" id="bk">Back</button></div>`);
+    playInto($("#pv"), m);
+    $("#cov").onclick = () => guard(async () => { await api(`/api/entries/${id}`, { method: "PUT", body: { thumb_media_id: m.id } }); entryModal(id); });
+    $("#own").onclick = () => guard(async () => { const n = await api(`/api/media/${m.id}/as_entry`, { method: "POST", body: {} }); toast(`“${n.name}” created`); entryModal(id); });
+    $("#rm").onclick = () => guard(async () => { await api(`/api/entries/${id}/media/${m.id}`, { method: "DELETE" }); entryModal(id); });
+    $("#bk").onclick = () => entryModal(id);
+  }));
+}
+const kvRow = (k, v) => `<div class="kv"><input placeholder="Statistic, e.g. Points" value="${esc(k)}"><input placeholder="Value, e.g. 28.4" value="${esc(v)}"><button class="small ghost" data-x="1">✕</button></div>`;
+
+// ------------------------------------------------------------------ COMPETITIONS
+async function competitions() {
+  const list = await api("/api/competitions");
+  $("#main").innerHTML = `<div class="head"><div><h1>Competitions</h1><div class="sub">Season ${esc((S.status || {}).season?.name || "")}. Everyone you invite gets every published competition.</div></div>
+    <button class="primary" id="newc">+ New competition</button></div>
+    ${list.length ? `<div class="grid g3">${list.map(compCard).join("")}</div>` : `<div class="empty">No competitions yet.<br><br><button class="primary" id="newc2">Create your first competition</button></div>`}`;
+  $("#newc").onclick = newComp;
+  if ($("#newc2")) $("#newc2").onclick = newComp;
+}
+
+const TABS = [["basics", "Basics"], ["entries", "Entries"], ["media", "Clips"], ["stats", "Statistics"], ["bracket", "Bracket"], ["publish", "Preview & publish"]];
+async function compEditor(cid, keepTab) {
+  const c = await api(`/api/competitions/${cid}`);
+  S.comp = c;
+  if (!keepTab && !TABS.some((t) => t[0] === S.tab)) S.tab = "basics";
+  const draft = c.status === "draft";
+  const tabOk = { basics: !!c.name, entries: c.entries.length >= 2, media: true, stats: true, bracket: !!c.bracket && !c.problems.length, publish: !draft };
+  $("#main").innerHTML = `<div class="head"><div><div class="row"><h1>${esc(c.name)}</h1><span class="pill ${c.status}">${c.status === "published" ? "LIVE" : c.status.toUpperCase()}</span></div>
+      <div class="sub">${c.entries.length} entries${c.runs.n ? ` · ${c.runs.n} voting · ${c.runs.submitted || 0} submitted` : ""}</div></div>
+    <div class="row"><button class="ghost" id="pv">▶ Preview as participant</button>
+      ${draft ? `<button class="primary" id="pub" ${c.problems.length ? "disabled title='Fix the items listed first'" : ""}>Publish</button>` :
+        c.status === "published" ? `<button class="ghost" id="unpub">Back to draft</button><button class="ghost" id="close">Close voting</button>` : `<button class="ghost" id="reopen">Reopen</button>`}
+      <button class="ghost" id="dup" title="Make an editable copy">Duplicate</button>${draft ? `<button class="danger" id="del">Delete</button>` : ""}
+      ${!draft ? `<button class="ghost" onclick="go('results/${c.id}')">Results</button>` : ""}</div></div>
+    ${!draft ? `<div class="banner">This competition is ${c.status === "published" ? "live" : "closed"}, so its entries, clips and bracket are locked. You can still change the name and description. To change more: “Back to draft” (only before anyone votes) or “Duplicate”.</div>` : ""}
+    <div class="tabs">${TABS.map(([k, l], i) => `<button data-t="${k}" class="${S.tab === k ? "on" : ""} ${tabOk[k] && S.tab !== k ? "ok" : ""}"><span class="k">${tabOk[k] && S.tab !== k ? "✓" : i + 1}</span>${l}</button>`).join("")}</div>
+    <div id="tab"></div>`;
+  $$(".tabs button").forEach((b) => (b.onclick = () => { S.tab = b.dataset.t; compEditor(cid, true); }));
+  $("#pv").onclick = () => guard(async () => { const r = await api(`/api/competitions/${cid}/preview`, { method: "POST" }); window.open(r.url, "rrpreview", "width=430,height=900"); });
+  if ($("#pub")) $("#pub").onclick = () => publish();
+  if ($("#unpub")) $("#unpub").onclick = () => guard(async () => { await api(`/api/competitions/${cid}/unpublish`, { method: "POST" }); toast("Back to draft"); compEditor(cid); });
+  if ($("#close")) $("#close").onclick = async () => { if (await confirmBox("Close voting?", "Participants can still see their picks but can't change them. You can reopen later.", "Close voting")) guard(async () => { await api(`/api/competitions/${cid}/close`, { method: "POST" }); compEditor(cid); }); };
+  if ($("#reopen")) $("#reopen").onclick = () => guard(async () => { await api(`/api/competitions/${cid}/reopen`, { method: "POST" }); compEditor(cid); });
+  $("#dup").onclick = () => guard(async () => { const n = await api(`/api/competitions/${cid}/duplicate`, { method: "POST" }); toast("Copy created"); go(`comp/${n.id}`); });
+  if ($("#del")) $("#del").onclick = async () => { if (await confirmBox("Delete this draft?", "This cannot be undone. Your library is not affected.", "Delete", true)) guard(async () => { await api(`/api/competitions/${cid}`, { method: "DELETE" }); go("competitions"); }); };
+  ({ basics: tabBasics, entries: tabEntries, media: tabMedia, stats: tabStats, bracket: tabBracket, publish: tabPublish })[S.tab]();
+}
+const nextBtn = (t, label) => `<div class="row" style="margin-top:22px;justify-content:flex-end"><button class="primary" onclick="S.tab='${t}';compEditor(S.comp.id,true)">${label} →</button></div>`;
+async function saveComp(body) { S.comp = await api(`/api/competitions/${S.comp.id}`, { method: "PUT", body }); }
+
+function tabBasics() {
+  const c = S.comp;
+  $("#tab").innerHTML = `<div class="panel" style="max-width:760px">
+    <h3 style="margin-top:0">NAME</h3><input id="b-name" value="${esc(c.name)}" maxlength="80">
+    <h3>DESCRIPTION (participants see this)</h3><textarea id="b-desc" rows="3" maxlength="500">${esc(c.description || "")}</textarea>
+    <h3>OPTIONS</h3>
+    <div class="grid">
+      <label class="opt"><input type="checkbox" id="b-edit" ${c.allow_edit_after_submit ? "checked" : ""}><div><b>Let people change picks after submitting</b><span>Until you close voting. They submit again after changing.</span></div></label>
+      <label class="opt"><input type="checkbox" id="b-watch" ${c.require_watch_s ? "checked" : ""}><div><b>Make people watch before picking</b><span>Pick buttons unlock after each clip has played for <input id="b-ws" type="number" min="1" max="60" value="${c.require_watch_s || 3}" style="width:64px;padding:4px 6px"> seconds.</span></div></label>
+    </div></div>${nextBtn("entries", "Next: entries")}`;
+  const save = () => guard(() => saveComp({ name: $("#b-name").value.trim() || "Untitled", description: $("#b-desc").value,
+    allow_edit_after_submit: $("#b-edit").checked ? 1 : 0, require_watch_s: $("#b-watch").checked ? +$("#b-ws").value || 3 : 0 }));
+  $$("#tab input, #tab textarea").forEach((i) => (i.onchange = save));
+}
+
+async function tabEntries() {
+  const c = S.comp, draft = c.status === "draft";
+  const all = await api("/api/entries");
+  S.entriesAll = all;
+  const inIds = c.entries.map((e) => e.id);
+  const thumb = (e) => (e.media.find((m) => m.id === e.thumb_media_id && m.thumb) || e.media.find((m) => m.thumb) || {}).thumb;
+  const item = (e, i, inside) => `<div class="li" draggable="${inside && draft}" data-e="${e.id}">${inside ? `<span class="seed">${i + 1}</span>` : ""}
+    ${thumb(e) ? `<img src="${thumb(e)}" alt="">` : `<div class="ph">${esc(ini(e.name))}</div>`}
+    <div class="grow"><b>${esc(e.name)}</b><span>${e.media.length} clip${e.media.length === 1 ? "" : "s"}${e.kind === "play" ? " · single play" : ""}</span></div>
+    ${draft ? (inside ? `<button class="small ghost" data-rm="${e.id}">Remove</button>` : `<button class="small" data-add="${e.id}">Add</button>`) : ""}</div>`;
+  $("#tab").innerHTML = `<div class="two">
+    <div class="panel"><div class="row"><h2 class="grow">Library</h2>${draft ? `<button class="small ghost" id="addall">Add all</button><button class="small ghost" id="mk">+ New entry</button>` : ""}</div>
+      <input id="lq" placeholder="Search" style="margin:8px 0 10px"><div class="list" id="lib">${all.filter((e) => !inIds.includes(e.id)).map((e) => item(e, 0, false)).join("") || `<div class="sub">Everything is already in.</div>`}</div></div>
+    <div class="panel"><div class="row"><h2 class="grow">In this competition (${c.entries.length})</h2>${draft && c.entries.length > 1 ? `<button class="small ghost" id="shuf">Shuffle order</button>` : ""}</div>
+      <div class="note" style="margin:4px 0 10px">The order is the seeding: #1 is the top seed. Drag to reorder. With an odd number, top seeds get byes (they skip round 1).</div>
+      <div class="list" id="inl">${c.entries.map((e, i) => item(e, i, true)).join("") || `<div class="sub">Add entries from the library.</div>`}</div></div>
+  </div>${nextBtn("media", "Next: clips")}`;
+  const setIds = (ids) => guard(async () => { await api(`/api/competitions/${c.id}/entries`, { method: "PUT", body: { entry_ids: ids } }); compEditor(c.id, true); });
+  $$("[data-add]").forEach((b) => (b.onclick = () => setIds([...inIds, +b.dataset.add])));
+  $$("[data-rm]").forEach((b) => (b.onclick = () => setIds(inIds.filter((x) => x !== +b.dataset.rm))));
+  if ($("#addall")) $("#addall").onclick = () => setIds([...inIds, ...all.filter((e) => !inIds.includes(e.id)).map((e) => e.id)]);
+  if ($("#mk")) $("#mk").onclick = () => entryModal(null);
+  if ($("#shuf")) $("#shuf").onclick = () => guard(async () => { await api(`/api/competitions/${c.id}/bracket/build`, { method: "POST", body: { order: "shuffle" } }); compEditor(c.id, true); });
+  $("#lq").oninput = () => { const q = $("#lq").value.toLowerCase(); $$("#lib .li").forEach((r) => r.classList.toggle("hidden", !r.textContent.toLowerCase().includes(q))); };
+  let dragId = null;
+  $$("#inl .li").forEach((r) => {
+    r.ondragstart = () => { dragId = +r.dataset.e; r.classList.add("drag"); };
+    r.ondragend = () => r.classList.remove("drag");
+    r.ondragover = (e) => { e.preventDefault(); r.classList.add("over"); };
+    r.ondragleave = () => r.classList.remove("over");
+    r.ondrop = (e) => { e.preventDefault(); const to = +r.dataset.e; if (dragId === to) return;
+      const ids = inIds.filter((x) => x !== dragId); ids.splice(ids.indexOf(to) + (inIds.indexOf(dragId) < inIds.indexOf(to) ? 1 : 0), 0, dragId); setIds(ids); };
+  });
+}
+
+function tabMedia() {
+  const c = S.comp, draft = c.status === "draft";
+  const mode = c.media_mode || "random", scope = c.random_scope || "matchup";
+  $("#tab").innerHTML = `<div class="panel">
+    <h3 style="margin-top:0">WHICH CLIP DOES EACH ENTRY SHOW?</h3>
+    <div class="grid g3">
+      ${[["random", "Random", "A random clip from the entry's clips (you can limit which ones below)."], ["fixed", "Always the same clip", "Click the clip to use for each entry below."],
+        ["manual", "Per matchup", "Choose clips match by match in the Bracket step. Others fall back to random."]].map(([v, t, d]) =>
+        `<label class="opt"><input type="radio" name="mm" value="${v}" ${mode === v ? "checked" : ""} ${draft ? "" : "disabled"}><div><b>${t}</b><span>${d}</span></div></label>`).join("")}
+    </div>
+    <div id="scopebox" class="${mode === "fixed" ? "hidden" : ""}"><h3>WHEN IS THE RANDOM CLIP CHOSEN?</h3><div class="grid g3">
+      ${[["matchup", "Once per matchup (recommended)", "Everyone sees the same clips in the same matchup."], ["competition", "Once for the whole competition", "Each entry keeps one clip in every round."],
+        ["participant", "Separately for each person", "Different people may see different clips."]].map(([v, t, d]) =>
+        `<label class="opt"><input type="radio" name="sc" value="${v}" ${scope === v ? "checked" : ""} ${draft ? "" : "disabled"}><div><b>${t}</b><span>${d}</span></div></label>`).join("")}</div>
+      <div class="note" style="margin-top:8px">Once a clip is chosen it is saved: refreshing or coming back never swaps it.</div></div>
+  </div>
+  <h3>${mode === "fixed" ? "CLICK THE CLIP EACH ENTRY ALWAYS SHOWS" : "CLIPS THAT CAN BE PICKED · click to include / exclude"}</h3>
+  <div class="grid">${c.entries.map((e) => {
+    const allowed = e.allowed_media && e.allowed_media.length ? e.allowed_media : null;
+    const fixed = e.fixed_media_id || (mode === "fixed" && e.media[0] && e.media[0].id);
+    return `<div class="panel" style="padding:14px"><div class="row" style="margin-bottom:10px"><b class="grow">${esc(e.name)}</b>
+      <span class="sub">${!e.media.length ? "No clips: shown as a text card" : mode === "fixed" ? (e.fixed_media_id ? "chosen" : "first clip (click to choose)") : allowed ? `${allowed.length} of ${e.media.length} clips` : `all ${e.media.length} clips`}</span></div>
+      <div class="clips" data-e="${e.id}">${e.media.map((m) => clipHTML(m, mode === "fixed" ? { on: m.id === fixed, badge: m.id === fixed ? "✓" : "" } : { on: !allowed || allowed.includes(m.id), off: allowed && !allowed.includes(m.id) })).join("")}</div></div>`;
+  }).join("")}</div>${nextBtn("stats", "Next: statistics")}`;
+  $$('input[name="mm"]').forEach((r) => (r.onchange = () => guard(async () => { await saveComp({ media_mode: r.value }); compEditor(c.id, true); })));
+  $$('input[name="sc"]').forEach((r) => (r.onchange = () => guard(async () => { await saveComp({ random_scope: r.value }); toast("Saved"); })));
+  if (!draft) return;
+  $$("#tab .clips[data-e] .clip").forEach((el) => (el.onclick = () => guard(async () => {
+    const eid = +el.closest(".clips").dataset.e, mid = +el.dataset.m, e = c.entries.find((x) => x.id === eid);
+    if (mode === "fixed") await api(`/api/competitions/${c.id}/entry/${eid}`, { method: "PUT", body: { fixed_media_id: mid } });
+    else {
+      let al = e.allowed_media && e.allowed_media.length ? [...e.allowed_media] : e.media.map((m) => m.id);
+      al = al.includes(mid) ? al.filter((x) => x !== mid) : [...al, mid];
+      if (!al.length) return toast("Keep at least one clip");
+      await api(`/api/competitions/${c.id}/entry/${eid}`, { method: "PUT", body: { allowed_media: al.length === e.media.length ? null : al } });
+    }
+    compEditor(c.id, true);
+  })));
+}
+
+function tabStats() {
+  const c = S.comp, keys = c.stat_keys || [];
+  const libKeys = [...new Set(c.entries.flatMap((e) => Object.keys(e.stats || {})))];
+  const val = (e, k) => (k in (e.comp_stats || {}) ? e.comp_stats[k] : (e.stats || {})[k] || "");
+  $("#tab").innerHTML = `<div class="panel">
+    <label class="opt" style="max-width:520px"><input type="checkbox" id="ss" ${c.show_stats ? "checked" : ""}><div><b>Show statistics to participants</b><span>Small labels under each name. Keep it to 2–4 so cards stay clean.</span></div></label>
+    <h3>STATISTICS TO SHOW (in this order)</h3>
+    <div id="skeys">${keys.map((k, i) => `<div class="row" style="margin-bottom:8px" data-i="${i}"><input value="${esc(k.key)}" data-f="key" placeholder="Name" style="max-width:220px">
+      <input value="${esc(k.label || "")}" data-f="label" placeholder="Label shown (optional)" style="max-width:220px">
+      <label class="row" style="gap:6px"><input type="checkbox" data-f="shown" ${k.shown !== false ? "checked" : ""}> shown</label>
+      <button class="small ghost" data-mv="-1">↑</button><button class="small ghost" data-mv="1">↓</button><button class="small ghost" data-del="1">✕</button></div>`).join("") || `<div class="sub">No statistics yet.</div>`}</div>
+    <div class="row" style="margin-top:8px"><button class="small ghost" id="kadd">+ Add a statistic</button>
+      ${libKeys.filter((k) => !keys.some((x) => x.key === k)).map((k) => `<button class="small ghost" data-lib="${esc(k)}">+ ${esc(k)}</button>`).join("")}</div>
+  </div>
+  ${keys.length ? `<h3>VALUES FOR THIS COMPETITION (blank = use the library value)</h3><div class="panel" style="overflow:auto"><table><tr><th>ENTRY</th>${keys.map((k) => `<th>${esc(k.label || k.key)}</th>`).join("")}</tr>
+    ${c.entries.map((e) => `<tr><td>${esc(e.name)}</td>${keys.map((k) => `<td><input data-e="${e.id}" data-k="${esc(k.key)}" value="${esc(val(e, k.key))}" style="min-width:90px"></td>`).join("")}</tr>`).join("")}</table></div>` : ""}
+  ${nextBtn("bracket", "Next: bracket")}`;
+  const saveKeys = (ks) => guard(async () => { await saveComp({ stat_keys: ks }); compEditor(c.id, true); });
+  $("#ss").onchange = () => guard(() => saveComp({ show_stats: $("#ss").checked ? 1 : 0 }));
+  $("#kadd").onclick = () => saveKeys([...keys, { key: "Stat " + (keys.length + 1), label: "", shown: true }]);
+  $$("[data-lib]").forEach((b) => (b.onclick = () => saveKeys([...keys, { key: b.dataset.lib, label: "", shown: true }])));
+  $$("#skeys > .row").forEach((r) => {
+    const i = +r.dataset.i;
+    $$("input", r).forEach((inp) => (inp.onchange = () => { const k = [...keys]; k[i] = { ...k[i], [inp.dataset.f]: inp.type === "checkbox" ? inp.checked : inp.value.trim() }; saveKeys(k); }));
+    $$("[data-mv]", r).forEach((b) => (b.onclick = () => { const k = [...keys], j = i + +b.dataset.mv; if (j < 0 || j >= k.length) return; [k[i], k[j]] = [k[j], k[i]]; saveKeys(k); }));
+    $("[data-del]", r).onclick = () => saveKeys(keys.filter((_, j) => j !== i));
+  });
+  $$("input[data-e]").forEach((inp) => (inp.onchange = () => guard(async () => {
+    await api(`/api/competitions/${c.id}/entry/${inp.dataset.e}`, { method: "PUT", body: { stats: { [inp.dataset.k]: inp.value.trim() } } }); toast("Saved");
+  })));
+}
+
+const FORMATS = { h2h: "Head-to-head (1 v 1) every round", triple: "Triple threats every round (1 of 3 goes through)", triple_first: "Triple threats in round 1, then head-to-head", rank2: "Round 1 triple threats, top 2 go through, then head-to-head" };
+function tabBracket() {
+  const c = S.comp, draft = c.status === "draft", b = c.bracket;
+  const ents = Object.fromEntries(c.entries.map((e) => [e.id, e]));
+  const placed = new Set();
+  (b ? b.rounds : []).forEach((r) => r.matches.forEach((m) => m.slots.forEach((s) => s && s.entry && placed.add(s.entry))));
+  const unplaced = c.entries.filter((e) => !placed.has(e.id));
+  const seedOf = Object.fromEntries(c.entries.map((e, i) => [e.id, i + 1]));
+  const mm = Object.fromEntries((c.match_media || []).map((x) => [x.match_id + ":" + x.entry_id, x.media_id]));
+  const byes = b ? b.rounds[0].matches.reduce((n, m) => n + m.slots.filter((s) => s && s.bye).length, 0) : 0;
+  const cap = b ? b.rounds[0].matches.reduce((n, m) => n + m.slots.length, 0) : 0;
+  const mlabel = (id) => { const [r, m] = id.slice(1).split("m"); return `${b.rounds[+r].name} · match ${+m + 1}`; };
+  $("#tab").innerHTML = `<div class="panel"><div class="row">
+      <div style="min-width:320px" class="grow"><h3 style="margin-top:0">FORMAT</h3><select id="fmt" ${draft ? "" : "disabled"}>${Object.entries(FORMATS).map(([k, v]) => `<option value="${k}" ${c.bracket_style === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+      ${draft ? `<div><h3 style="margin-top:0">&nbsp;</h3><button class="ghost" id="rebuild">Rebuild from seeding</button> <button class="ghost" id="shuffle">Random draw</button></div>` : ""}</div>
+    ${b ? `<div class="note" style="margin-top:12px">${c.entries.length} entries → ${cap}-place bracket${byes ? `, <b>${byes} bye${byes > 1 ? "s" : ""}</b> (top seeds skip round 1; participants never see a bye)` : ""}. ${b.rounds.length} rounds, ${c.entries.length - 1} picks per person in head-to-head.</div>` : ""}
+    ${b && draft && byes > c.entries.length / 2 ? `<div class="banner" style="margin:12px 0 0">Heads up: with ${c.entries.length} entries this format leaves ${byes} empty spots, so many entries skip round 1. ${c.bracket_style === "h2h" ? "" : "“Head-to-head” or “Triple threats in round 1” may fit better. "}Formats fit best when the number of entries is close to ${c.bracket_style === "triple" ? "3, 9, 27…" : c.bracket_style === "rank2" || c.bracket_style === "triple_first" ? "3, 6, 12, 24, 48…" : "2, 4, 8, 16, 32…"}.</div>` : ""}
+    ${draft ? `<div class="note" style="margin-top:6px"><b>Edit by clicking:</b> click one entry, then another to swap them. Click an entry, then <i>Make bye</i> to remove it from that spot. ${c.media_mode === "manual" ? "Click 🎬 to choose the clip for that matchup." : ""}</div>` : ""}
+  </div>
+  ${c.problems.length ? `<div class="probs" style="margin-top:14px"><b>To fix before publishing:</b><ul>${c.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>` : b ? `<div class="okbox" style="margin-top:14px">✓ The bracket is valid.</div>` : ""}
+  ${unplaced.length && draft ? `<div class="panel" style="margin-top:14px"><b>Not placed:</b> ${unplaced.map((e) => `<button class="small ghost" data-up="${e.id}">${esc(e.name)}</button>`).join(" ")} <span class="sub">— click one, then click a spot.</span></div>` : ""}
+  <div id="selbar" class="panel hidden" style="margin-top:14px;position:sticky;top:0;z-index:5"></div>
+  ${b ? `<div class="bracket" style="margin-top:14px">${b.rounds.map((r, ri) => `<div class="bround"><h4>${esc(r.name.toUpperCase())}${r.advance > 1 ? ` · TOP ${r.advance} ADVANCE` : ""}</h4>
+    ${r.matches.map((m) => `<div class="bmatch"><div class="mid"><span>Match ${m.id.split("m")[1] * 1 + 1}</span><span>${m.slots.length === 3 ? "triple threat" : ""}</span></div>
+      ${m.slots.map((s, si) => { const key = `${m.id}:${si}`;
+        if (s && s.entry) { const e = ents[s.entry] || { name: "(removed entry)" }; const chosen = mm[m.id + ":" + s.entry];
+          return `<div class="slot ${S.sel === key ? "picked" : ""}" data-s="${key}"><span class="s">${seedOf[s.entry] || ""}</span>${esc(e.name)}${c.media_mode === "manual" && e.media && e.media.length > 1 ? `<span class="cl" data-clip="${m.id}:${s.entry}">🎬${chosen ? "✓" : ""}</span>` : ""}</div>`; }
+        if (s && s.from) return `<div class="slot from" data-s="${key}">${s.place > 1 ? "2nd of" : "Winner of"} ${esc(mlabel(s.from).split(" · ")[1])}</div>`;
+        return `<div class="slot bye ${S.sel === key ? "picked" : ""}" data-s="${key}">bye</div>`; }).join("")}</div>`).join("")}</div>`).join("")}</div>` :
+    `<div class="empty" style="margin-top:14px">Add at least 2 entries to build the bracket.</div>`}
+  ${nextBtn("publish", "Next: preview & publish")}`;
+  if (!draft) return;
+  const build = (body) => guard(async () => { S.sel = null; await api(`/api/competitions/${c.id}/bracket/build`, { method: "POST", body }); compEditor(c.id, true); });
+  const fmtBody = () => ({ style: $("#fmt").value });
+  $("#fmt").onchange = () => build(fmtBody());
+  $("#rebuild").onclick = () => build(fmtBody());
+  $("#shuffle").onclick = () => build({ ...fmtBody(), order: "shuffle" });
+  const save = (nb) => guard(async () => { S.sel = null; S.comp = await api(`/api/competitions/${c.id}/bracket`, { method: "PUT", body: { bracket: nb } }); compEditor(c.id, true); });
+  const slotAt = (nb, key) => { const [mid, si] = key.split(":"); const m = nb.rounds.flatMap((r) => r.matches).find((x) => x.id === mid); return [m, +si]; };
+  const selbar = () => {
+    const bar = $("#selbar");
+    if (!S.sel) return bar.classList.add("hidden");
+    bar.classList.remove("hidden");
+    if (S.sel.startsWith("u:")) { bar.innerHTML = `Now click the spot for <b>${esc(ents[+S.sel.slice(2)].name)}</b>. <button class="small ghost" id="selx">Cancel</button>`; }
+    else bar.innerHTML = `Selected. Click another entry or bye to swap. <button class="small ghost" id="mkbye">Make bye</button> <button class="small ghost" id="selx">Cancel</button>`;
+    $("#selx").onclick = () => { S.sel = null; tabBracket(); };
+    if ($("#mkbye")) $("#mkbye").onclick = () => { const nb = JSON.parse(JSON.stringify(b)); const [m, si] = slotAt(nb, S.sel); m.slots[si] = { bye: true }; save(nb); };
+  };
+  selbar();
+  $$("[data-up]").forEach((x) => (x.onclick = () => { S.sel = "u:" + x.dataset.up; selbar(); }));
+  $$(".slot[data-s]").forEach((el) => (el.onclick = (ev) => {
+    if (ev.target.dataset.clip) return clipPicker(ev.target.dataset.clip);
+    if (el.classList.contains("from")) return toast("This spot is filled by an earlier match");
+    const key = el.dataset.s;
+    if (!S.sel) { S.sel = key; $$(".slot").forEach((s) => s.classList.toggle("picked", s.dataset.s === key)); return selbar(); }
+    const nb = JSON.parse(JSON.stringify(b));
+    if (S.sel.startsWith("u:")) { const [m, si] = slotAt(nb, key); m.slots[si] = { entry: +S.sel.slice(2) }; return save(nb); }
+    if (S.sel === key) { S.sel = null; return tabBracket(); }
+    const [m1, a] = slotAt(nb, S.sel), [m2, z] = slotAt(nb, key);
+    [m1.slots[a], m2.slots[z]] = [m2.slots[z], m1.slots[a]];
+    save(nb);
+  }));
+}
+function clipPicker(key) {
+  const [mid, eid] = key.split(":");
+  const c = S.comp, e = c.entries.find((x) => x.id === +eid);
+  const cur = (c.match_media || []).find((x) => x.match_id === mid && x.entry_id === +eid);
+  modal(`<h2>${esc(e.name)} · clip for this matchup</h2><div class="note" style="margin-bottom:10px">Used whenever ${esc(e.name)} plays in this match.</div>
+    <div class="clips">${e.media.map((m) => clipHTML(m, { on: cur && cur.media_id === m.id, badge: cur && cur.media_id === m.id ? "✓" : "" })).join("")}</div>
+    <div class="foot"><button class="ghost" id="clr">Use random</button><button class="ghost" onclick="closeModal()">Close</button></div>`);
+  const set = (media_id) => guard(async () => { await api(`/api/competitions/${c.id}/match_media`, { method: "PUT", body: { match_id: mid, entry_id: +eid, media_id } }); closeModal(); compEditor(c.id, true); });
+  $$("#mbox .clip").forEach((el) => (el.onclick = () => set(+el.dataset.m)));
+  $("#clr").onclick = () => set(null);
+}
+function tabPublish() {
+  const c = S.comp, draft = c.status === "draft";
+  $("#tab").innerHTML = `<div class="two"><div class="panel"><h2>Check it like a participant</h2>
+      <p class="note">Opens the real participant screen in a phone-sized window, using a private test account that is never counted in results. Every time you open it, the test picks start fresh.</p>
+      <button class="primary big" id="pv2">▶ Open preview</button></div>
+    <div class="panel"><h2>${draft ? "Publish" : c.status === "published" ? "It's live" : "Closed"}</h2>
+      ${c.problems.length ? `<div class="probs"><b>Fix these first:</b><ul>${c.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>` :
+        draft ? `<div class="okbox">✓ Ready to publish.</div><p class="note">Publishing shows this competition to everyone you've invited this season. Entries, clips and the bracket are locked once someone votes.</p>
+          <button class="primary big" id="pub2">Publish now</button>` : `<p class="note">Invited people see it on their page. Track progress in Results.</p><button class="ghost" onclick="go('participants')">Invite people</button> <button class="ghost" onclick="go('results/${c.id}')">See results</button>`}
+    </div></div>`;
+  $("#pv2").onclick = () => $("#pv").click();
+  if ($("#pub2")) $("#pub2").onclick = publish;
+}
+async function publish() {
+  if (!(await confirmBox("Publish this competition?", "Everyone you've invited this season will see it straight away.", "Publish"))) return;
+  guard(async () => { await api(`/api/competitions/${S.comp.id}/publish`, { method: "POST" }); toast("Published 🎉"); S.tab = "publish"; compEditor(S.comp.id, true); });
+}
+
+// ------------------------------------------------------------------ PARTICIPANTS
+async function participants() {
+  const d = await api("/api/participants");
+  const ps = d.participants;
+  const st = (S.status || {}).tunnel || {};
+  const filt = S.pfilter || "all";
+  const shown = ps.filter((p) => filt === "all" || (filt === "todo" && p.status !== "revoked" && p.completed < d.competitions.length) || (filt === "new" && !p.registered));
+  $("#main").innerHTML = `<div class="head"><div><h1>Participants</h1><div class="sub">${ps.length} invited · ${ps.filter((p) => p.registered).length} joined. Each person gets their own private link.</div></div>
+      <div class="row"><button class="ghost" id="cpall" ${ps.length ? "" : "disabled"}>Copy all invite messages</button><button class="primary" id="addp">+ Add people</button></div></div>
+    ${!d.public_base ? `<div class="banner">The public link isn't ready yet, so invitation links can't be made. Wait for “Public link is ON” (bottom left).</div>` :
+      st.previous_url && ps.length ? `<div class="banner"><div class="grow">The public link's address changed (the app was restarted). Old links no longer open. Send everyone their updated link.</div><button class="primary" id="cpall2">Copy all updated messages</button><button class="ghost" id="ackurl">I've sent them</button></div>` : ""}
+    <div class="row" style="margin-bottom:12px">${[["all", "Everyone"], ["todo", "Not finished"], ["new", "Haven't opened yet"]].map(([k, l]) => `<button class="small ${filt === k ? "" : "ghost"}" data-f="${k}">${l}</button>`).join("")}
+      <span class="grow"></span>${filt !== "all" && shown.length ? `<button class="small ghost" id="remind">Copy reminder list</button>` : ""}</div>
+    ${ps.length ? `<div class="panel" style="padding:6px 10px;overflow:auto"><table><tr><th>PERSON</th><th>TELEGRAM</th><th>STATUS</th>${d.competitions.map((c) => `<th title="${esc(c.name)}">${esc(c.name.length > 16 ? c.name.slice(0, 15) + "…" : c.name)}</th>`).join("")}<th>LAST ACTIVE</th><th></th></tr>
+      ${shown.map((p) => `<tr><td><b>${esc(p.name || p.label || "—")}</b>${p.name && p.label && p.label !== p.name ? `<div class="sub" style="font-size:12px">${esc(p.label)}</div>` : ""}</td>
+        <td>${p.telegram && p.telegram !== "N/A" ? `<a href="https://t.me/${esc(p.telegram.slice(1))}" target="_blank" rel="noopener">${esc(p.telegram)}</a>` : `<span class="sub">${esc(p.telegram || "—")}</span>`}</td>
+        <td><span class="pill ${p.status}">${p.status === "invited" ? "NOT OPENED" : p.status === "active" ? "JOINED" : "LINK OFF"}</span></td>
+        ${p.progress.map((g) => `<td title="${g.done}/${g.total}">${g.state === "submitted" ? `<span class="pill submitted">✓ DONE</span>` : g.state === "in_progress" ? `<div class="mini"><i style="width:${Math.round((100 * g.done) / g.total)}%"></i></div>` : `<span class="sub">—</span>`}</td>`).join("")}
+        <td class="sub">${ago(p.last_seen_at)}</td>
+        <td style="white-space:nowrap"><button class="small" data-msg="${p.id}" ${p.link ? "" : "disabled"}>Copy message</button>
+          <button class="small ghost" data-link="${p.id}" ${p.link ? "" : "disabled"}>Copy link</button>
+          ${p.link ? `<a class="small" href="https://t.me/share/url?url=${encodeURIComponent(p.link)}&text=${encodeURIComponent("Your BCD Official Ranking Room link 🏆")}" target="_blank" rel="noopener" style="margin:0 6px">Telegram</a>` : ""}
+          <button class="small ghost" data-more="${p.id}">⋯</button></td></tr>`).join("")}</table></div>`
+      : `<div class="empty">Nobody invited yet.<br><br><button class="primary" id="addp2">Add people</button></div>`}`;
+  const byId = Object.fromEntries(ps.map((p) => [p.id, p]));
+  const allMsgs = () => ps.filter((p) => p.status !== "revoked" && p.link).map((p) => p.message).join("\n\n— — —\n\n");
+  $("#addp").onclick = addPeople;
+  if ($("#addp2")) $("#addp2").onclick = addPeople;
+  $("#cpall").onclick = () => copy(allMsgs(), "All messages copied");
+  if ($("#cpall2")) $("#cpall2").onclick = async () => { await copy(allMsgs(), "All updated messages copied — send them, then this notice goes away"); await api("/api/tunnel/ack", { method: "POST" }); await poll(); };
+  if ($("#ackurl")) $("#ackurl").onclick = async () => { await api("/api/tunnel/ack", { method: "POST" }); await poll(); participants(); };
+  $$("[data-f]").forEach((b) => (b.onclick = () => { S.pfilter = b.dataset.f; participants(); }));
+  if ($("#remind")) $("#remind").onclick = () => copy(shown.map((p) => `${p.name || p.label || "?"} ${p.telegram && p.telegram !== "N/A" ? p.telegram : ""} — ${p.link}`).join("\n"), "Reminder list copied");
+  $$("[data-msg]").forEach((b) => (b.onclick = () => copy(byId[b.dataset.msg].message, "Invite message copied — paste it in Telegram")));
+  $$("[data-link]").forEach((b) => (b.onclick = () => copy(byId[b.dataset.link].link, "Link copied")));
+  $$("[data-more]").forEach((b) => (b.onclick = () => personMenu(byId[b.dataset.more])));
+}
+function addPeople() {
+  modal(`<h2>Add people</h2>
+    <div class="two"><div><h3 style="margin-top:0">PASTE NAMES (one per line)</h3><textarea id="ap-lines" rows="10" placeholder="Abbie, @abbie_tg&#10;Marcus&#10;Jo @jojo"></textarea>
+      <div class="note" style="margin-top:6px">Add “, @username” after a name if you know their Telegram. They can type their own name and Telegram when they open the link.</div></div>
+    <div><h3 style="margin-top:0">OR JUST MAKE BLANK LINKS</h3><input id="ap-n" type="number" min="0" max="500" placeholder="How many? e.g. 20">
+      <div class="note" style="margin-top:6px">Handy when you don't know names yet: each person types their name and Telegram on the welcome screen.</div></div></div>
+    <div class="foot"><button class="ghost" onclick="closeModal()">Cancel</button><button class="primary" id="ap-go">Create links</button></div>`);
+  $("#ap-go").onclick = () => guard(async () => {
+    const r = await api("/api/participants", { method: "POST", body: { lines: $("#ap-lines").value, count: +$("#ap-n").value || 0 } });
+    closeModal(); toast(`${r.created} link${r.created === 1 ? "" : "s"} created`); participants();
+  });
+}
+function personMenu(p) {
+  modal(`<h2>${esc(p.name || p.label || "Participant")}</h2>
+    <div class="grid g2" style="margin-bottom:14px"><div><h3 style="margin-top:0">LABEL (only you see it)</h3><input id="pm-label" value="${esc(p.label || "")}"></div>
+      <div><h3 style="margin-top:0">LINK EXPIRES (optional)</h3><input id="pm-exp" type="date" value="${p.expires_at ? new Date(p.expires_at * 1000).toISOString().slice(0, 10) : ""}"></div></div>
+    <div class="note">Link: ${p.link ? `<code>${esc(p.link)}</code>` : "not available yet"}</div>
+    <div class="row" style="margin-top:16px">
+      <button class="ghost" id="pm-save">Save</button>
+      <button class="ghost" id="pm-rep" title="The old link stops working; progress is kept">New link (old one stops)</button>
+      ${p.status === "revoked" ? `<button class="ghost" id="pm-res">Turn link back on</button>` : `<button class="ghost" id="pm-rev">Turn link off</button>`}
+      <span class="grow"></span><button class="danger" id="pm-del">Delete person &amp; their votes</button></div>`);
+  $("#pm-save").onclick = () => guard(async () => { const ex = $("#pm-exp").value; await api(`/api/participants/${p.id}`, { method: "PUT", body: { label: $("#pm-label").value, expires_at: ex ? new Date(ex + "T23:59:59").getTime() / 1000 : null } }); closeModal(); participants(); });
+  $("#pm-rep").onclick = () => guard(async () => { const n = await api(`/api/participants/${p.id}/replace`, { method: "POST" }); closeModal(); await copy(n.message, "New link made and its message copied"); participants(); });
+  if ($("#pm-rev")) $("#pm-rev").onclick = () => guard(async () => { await api(`/api/participants/${p.id}/revoke`, { method: "POST" }); closeModal(); participants(); });
+  if ($("#pm-res")) $("#pm-res").onclick = () => guard(async () => { await api(`/api/participants/${p.id}/restore`, { method: "POST" }); closeModal(); participants(); });
+  $("#pm-del").onclick = async () => { if (await confirmBox("Delete this person?", "Their name, Telegram and every vote are removed for good. Results are recalculated.", "Delete", true)) guard(async () => { await api(`/api/participants/${p.id}`, { method: "DELETE" }); participants(); }); };
+}
+
+// ------------------------------------------------------------------ RESULTS
+async function results(cid) {
+  const comps = (await api("/api/competitions")).filter((c) => c.status !== "draft");
+  if (!comps.length) { $("#main").innerHTML = `<div class="head"><h1>Results</h1></div><div class="empty">Results appear here once a competition is published.</div>`; return; }
+  cid = cid || comps[0].id;
+  const r = await api(`/api/results/${cid}`);
+  const maxC = Math.max(1, ...r.champions.map((x) => x.votes));
+  $("#main").innerHTML = `<div class="head"><div><h1>Results</h1><div class="sub">Live: updates as people vote.</div></div>
+    <div class="row"><select id="rc" style="width:auto;max-width:320px">${comps.map((c) => `<option value="${c.id}" ${c.id === cid ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
+      <button class="ghost" id="rcopy">Copy summary</button><a href="/api/results/${cid}/csv"><button class="primary">Export CSV</button></a></div></div>
+    <div class="grid g4"><div class="tile"><b>${r.completion}%</b><span>completion</span></div><div class="tile"><b>${r.submitted}</b><span>submitted</span></div>
+      <div class="tile"><b>${r.rows.filter((x) => x.state === "in_progress").length}</b><span>in progress</span></div><div class="tile"><b>${r.rows.filter((x) => x.state === "not_started").length}</b><span>not started</span></div></div>
+    <div class="two" style="margin-top:16px">
+      <div class="panel"><h2>Champions picked</h2><div class="bars">${r.champions.map((x) => `<div class="b"><span>${esc(x.name)}</span><div class="t"><i style="width:${(100 * x.votes) / maxC}%"></i></div><span>${x.votes} · ${Math.round((100 * x.votes) / Math.max(1, r.submitted))}%</span></div>`).join("") || `<div class="sub">No submitted brackets yet.</div>`}</div></div>
+      <div class="panel"><h2>First-round matchups</h2><div style="max-height:420px;overflow:auto">${r.round1.map((m) => `<div class="h2h"><div class="row" style="justify-content:space-between;font-size:13.5px">${m.entries.map((e) => `<span><b>${esc(e.name)}</b> ${e.pct}%</span>`).join("<span class='sub'>vs</span>")}</div>
+        <div class="seg">${m.entries.map((e) => `<i style="width:${m.total ? e.pct : 100 / m.entries.length}%;${m.total ? "" : "opacity:.15"}"></i>`).join("")}</div><div class="sub" style="font-size:11.5px;margin-top:4px">${m.total} vote${m.total === 1 ? "" : "s"}</div></div>`).join("")}</div></div>
+    </div>
+    <h3>EVERYONE</h3><div class="panel" style="padding:6px 10px"><table><tr><th>PERSON</th><th>TELEGRAM</th><th>PROGRESS</th><th>CHAMPION</th><th>SUBMITTED</th><th></th></tr>
+      ${r.rows.map((x) => `<tr><td><b>${esc(x.name)}</b></td><td class="sub">${esc(x.telegram)}</td>
+        <td>${x.state === "submitted" ? `<span class="pill submitted">✓ SUBMITTED</span>` : x.state === "in_progress" ? `<div class="row"><div class="mini" style="width:90px"><i style="width:${Math.round((100 * x.done) / x.total)}%"></i></div><span class="sub">${x.done}/${x.total}</span></div>` : `<span class="sub">not started</span>`}</td>
+        <td>${esc(x.champion_name || "")}</td><td class="sub">${x.submitted_at ? new Date(x.submitted_at * 1000).toLocaleString() : ""}</td>
+        <td>${x.state !== "not_started" ? `<button class="small ghost" data-pb="${x.participant_id}">View bracket</button>` : ""}</td></tr>`).join("")}</table></div>`;
+  $("#rc").onchange = () => go(`results/${$("#rc").value}`);
+  $("#rcopy").onclick = () => copy(`🏆 ${r.competition.name}\n${r.submitted} of ${r.total} submitted (${r.completion}%)\n\nChampions picked:\n` +
+    r.champions.map((x, i) => `${i + 1}. ${x.name} — ${x.votes} (${Math.round((100 * x.votes) / Math.max(1, r.submitted))}%)`).join("\n"), "Summary copied");
+  $$("[data-pb]").forEach((b) => (b.onclick = async () => {
+    const d = await api(`/api/results/${cid}/participant/${b.dataset.pb}`);
+    const text = `${d.participant.name || d.participant.label} (${d.participant.telegram || ""}) — ${r.competition.name}\nChampion: ${d.champion || "—"}\n\n` +
+      d.rounds.filter((x) => x.matches.length).map((x) => `${x.name}\n` + x.matches.map((m) => `  ${m.entrants.join(" vs ")}  →  ${m.winners.join(", ") || "(not picked)"}`).join("\n")).join("\n\n");
+    modal(`<h2>${esc(d.participant.name || d.participant.label)}</h2><div class="sub">${esc(d.participant.telegram || "")} · ${d.status === "submitted" ? "submitted " + new Date(d.submitted_at * 1000).toLocaleString() : "in progress"} · changed their mind ${d.changes} time${d.changes === 1 ? "" : "s"}</div>
+      <h3>CHAMPION</h3><div style="font-size:22px;font-weight:750">${esc(d.champion || "—")}</div>
+      ${d.rounds.filter((x) => x.matches.length).map((x) => `<h3>${esc(x.name.toUpperCase())}</h3>${x.matches.map((m) => `<div class="li" style="margin-bottom:5px"><div class="grow">${m.entrants.map((e) => m.winners.includes(e) ? `<b style="color:var(--gold)">✓ ${esc(e)}</b>` : `<span class="sub">${esc(e)}</span>`).join(" <span class='sub'>vs</span> ")}</div></div>`).join("")}`).join("")}
+      <div class="foot"><button class="ghost" id="cpb">Copy as text</button><button class="primary" onclick="closeModal()">Close</button></div>`);
+    $("#cpb").onclick = () => copy(text, "Bracket copied");
+  }));
+}
+
+// ------------------------------------------------------------------ SETTINGS
+async function settings() {
+  const [s, seasons, bks] = await Promise.all([api("/api/settings"), api("/api/seasons"), api("/api/backups")]);
+  const cur = seasons.find((x) => x.status === "active");
+  $("#main").innerHTML = `<div class="head"><div><h1>Settings</h1></div></div>
+    <div class="two"><div class="panel"><h2>Season</h2>
+      <div class="row"><input id="sn" value="${esc(cur.name)}" style="max-width:200px"><button class="ghost" id="sns">Rename</button></div>
+      <label class="opt" style="margin-top:12px"><input type="checkbox" id="age" ${cur.age_gate ? "checked" : ""}><div><b>Ask participants to confirm they are 18+</b><span>A checkbox on the welcome screen.</span></div></label>
+      <h3>START A NEW SEASON</h3><p class="note">Archives ${esc(cur.name)} (results are kept for good and stay viewable), closes its live competitions, and starts a fresh season. Your library stays. Participants get new links for the new season.</p>
+      <button class="ghost" id="ns">Start a new season…</button>
+      ${seasons.length > 1 ? `<h3>PAST SEASONS</h3>${seasons.filter((x) => x.status !== "active").map((x) => `<div class="sub">${esc(x.name)} · archived ${new Date(x.archived_at * 1000).toLocaleDateString()}</div>`).join("")}` : ""}
+    </div>
+    <div class="panel"><h2>Invite message</h2><textarea id="tpl" rows="5">${esc(s.invite_template || "Hi {name}! 🏆 You're invited to the BCD Official Ranking Room.\nOpen your personal link (it's only for you, please don't share it):\n{link}")}</textarea>
+      <div class="note" style="margin-top:6px">{name} and {link} are filled in for each person.</div><div class="row" style="margin-top:10px"><button class="primary" id="tpls">Save message</button></div></div></div>
+    <div class="two" style="margin-top:16px"><div class="panel"><h2>Backups</h2><p class="note">A backup is made automatically every day, when you publish or close a competition, and when a season starts. The last 14 daily ones are kept in the app's data\\backups folder.</p>
+      <div class="row"><button class="primary" id="bk">Back up now</button><button class="ghost" id="bko">Open backups folder</button></div>
+      <h3>ALSO COPY BACKUPS TO (optional, e.g. your OneDrive folder)</h3><div class="row"><input id="bkd" value="${esc(s.backup_copy_dir)}" placeholder="C:\\Users\\you\\OneDrive\\RankingRoomBackups"><button class="ghost" id="bkds">Save</button></div>
+      <h3>RECENT</h3>${bks.slice(0, 5).map((b) => `<div class="sub">${esc(b.name)} · ${(b.size / 1024).toFixed(0)} KB</div>`).join("") || `<div class="sub">None yet.</div>`}</div>
+    <div class="panel"><h2>Public link</h2><p class="note">Made by Cloudflare's free “quick tunnel” (no account). If it keeps failing on your network, try the alternative connection type.</p>
+      <select id="proto" style="max-width:260px"><option value="">Automatic (recommended)</option><option value="http2">Alternative (http2)</option></select>
+      <div class="row" style="margin-top:10px"><button class="ghost" id="protos">Save &amp; restart link</button></div>
+      <h3>HELP</h3><div class="row"><button class="ghost" id="logs">Open logs folder</button></div></div></div>`;
+  $("#proto").value = s.tunnel_protocol || "";
+  $("#sns").onclick = () => guard(async () => { await api(`/api/seasons/${cur.id}`, { method: "PUT", body: { name: $("#sn").value } }); toast("Renamed"); poll(); });
+  $("#age").onchange = () => guard(async () => { await api(`/api/seasons/${cur.id}`, { method: "PUT", body: { age_gate: $("#age").checked } }); toast("Saved"); });
+  $("#ns").onclick = () => { modal(`<h2>Start a new season</h2><p class="note">This archives the current season and closes its live competitions. Nothing is deleted.</p><input id="nsn" value="${new Date().getFullYear() + (cur.name == new Date().getFullYear() ? 1 : 0)}"><div class="foot"><button class="ghost" onclick="closeModal()">Cancel</button><button class="primary" id="nsgo">Start season</button></div>`);
+    $("#nsgo").onclick = () => guard(async () => { await api("/api/seasons", { method: "POST", body: { name: $("#nsn").value } }); closeModal(); toast("New season started"); await poll(); settings(); }); };
+  $("#tpls").onclick = () => guard(async () => { await api("/api/settings", { method: "PUT", body: { invite_template: $("#tpl").value } }); toast("Saved"); });
+  $("#bk").onclick = () => guard(async () => { const r = await api("/api/backup", { method: "POST" }); toast("Backed up: " + r.file); settings(); });
+  $("#bko").onclick = () => api("/api/open_folder", { method: "POST", body: { which: "backups" } });
+  $("#logs").onclick = () => api("/api/open_folder", { method: "POST", body: { which: "logs" } });
+  $("#bkds").onclick = () => guard(async () => { await api("/api/settings", { method: "PUT", body: { backup_copy_dir: $("#bkd").value } }); toast("Saved"); });
+  $("#protos").onclick = () => guard(async () => { await api("/api/settings", { method: "PUT", body: { tunnel_protocol: $("#proto").value } }); await api("/api/tunnel/restart", { method: "POST" }); toast("Restarting the link…"); });
+}
+
+poll().then(route);

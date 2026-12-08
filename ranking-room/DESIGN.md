@@ -86,7 +86,7 @@ match_media(match_id, entry_id, media_id)                                -- manu
 media_choice(competition_id, scope_key, entry_id, media_id)              -- frozen random picks (refresh-proof)
 
 -- Participants
-participants(id, season_id, name, telegram, invite_hash, invite_hint, status invited|active|revoked,
+participants(id, season_id, name, telegram, token, status invited|active|revoked,
              expires_at, created_at, registered_at, last_seen_at, age_ok_at)
 assignments(competition_id, season_id, published_at)                    -- what every participant in the season gets
 runs(id, participant_id, competition_id, status not_started|in_progress|submitted,
@@ -178,7 +178,7 @@ everyone reachable, exactly one champion), random play-throughs, undo/edit casca
 | Risk | Protection |
 |---|---|
 | Someone reaches the dashboard | Dashboard listens on 127.0.0.1 only and is never tunneled. Optional PIN. |
-| Guessing invitation links | 128-bit random codes (`/i/K7Q2…`), stored only as hashes; repeated bad codes from one address are slowed then blocked. |
+| Guessing invitation links | 128-bit random codes (`/i/K7Q2…`). *Built version:* codes are stored as-is in the database on the organizer's PC so links can be copied again at any time (the database never leaves that PC); repeated bad codes from one address are slowed then blocked. |
 | A link is forwarded or leaked | Revoke it, or "replace link" (old one stops instantly, progress kept). Optional expiry date. |
 | Seeing other people's picks | Every participant request is limited to that participant's own data; no listing endpoints exist on the participant port. |
 | Automated / spam submissions | Rate limits per link and per address; picks faster than a clip could load are flagged for you (not blocked); a hidden form field catches bots. |

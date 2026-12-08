@@ -54,6 +54,12 @@ def auto_formats(n, style="h2h"):
                 best = rest
                 break
         return [(3, 1)] + [(2, 1)] * best
+    if style == "rank2":
+        # round 1 triple threats where the top two go through, then head-to-head
+        rest = 1
+        while 3 * 2 ** (rest - 1) < n:
+            rest += 1
+        return [(3, 2)] + [(2, 1)] * rest
     return plan_rounds(n)
 
 

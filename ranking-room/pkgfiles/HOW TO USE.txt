@@ -1,0 +1,167 @@
+BCD OFFICIAL RANKING ROOM  ·  version 1.0
+===========================================
+
+Costs nothing. No account, no card, nothing to install.
+Works on Windows 10 and 11.
+
+
+-------------------------------------------------
+1. START IT
+-------------------------------------------------
+1. Right-click BCD_Ranking_Room.zip, then "Extract All…". Put the folder somewhere
+   permanent, for example Documents. Don't run it from inside the zip.
+2. Double-click "Start Ranking Room.bat".
+   - The first time, Windows may say "Windows protected your PC".
+     Click "More info", then "Run anyway". This only happens once.
+   - If the Windows Firewall asks about python or cloudflared, click "Allow".
+3. A black window opens (that's the engine), then your dashboard opens in its own window.
+
+KEEP THE BLACK WINDOW OPEN while people are voting. Closing it stops the Ranking
+Room, and participants see "can't connect" until you start it again. Their picks
+are always saved, so nobody loses progress.
+
+Your PC must stay on and online while people vote. The app stops the PC from
+going to sleep while it runs (the screen can still turn off).
+
+
+-------------------------------------------------
+2. OPEN THE ORGANIZER DASHBOARD
+-------------------------------------------------
+- It opens by itself when you start the app.
+- If you closed it, double-click "Start Ranking Room.bat" again. The dashboard
+  reopens; nothing gets restarted.
+- Or open http://127.0.0.1:8770 in any browser on this PC.
+
+The dashboard only works on this PC. Nobody else can open it, even if they have
+your public link.
+
+
+-------------------------------------------------
+3. PUT YOUR VIDEOS ON MEGA
+-------------------------------------------------
+Your videos stay on Mega. Participants' phones load them straight from Mega.
+
+Set it up once like this:
+
+   Ranking Room            <- one main folder
+     ├─ Luka Doncic        <- one subfolder per person (or team, or subject)
+     │    ├─ dunk1.mp4
+     │    └─ stepback.mp4
+     ├─ Jayson Tatum
+     │    └─ ...
+     └─ Game Winner vs Boston   <- one specific play can be its own folder too
+
+Then:
+1. In Mega, right-click the "Ranking Room" folder, then "Share" / "Copy link".
+   Keep the part after the # in the link. That part is the key.
+2. In the dashboard: Library, paste the link, click Add.
+   Each subfolder becomes an entry, and its videos become that entry's clips.
+3. Later you can add or remove videos in Mega, then click "Refresh from Mega".
+
+Tips:
+- MP4 (H.264) plays on every phone. iPhone .MOV files usually play too.
+  If a clip shows a red "!" in the Library, that phone format won't play in
+  browsers. Re-export it as MP4.
+- Want one exact video used in a competition? In the competition's Clips step
+  choose "Always the same clip", then click the clip.
+- No Mega? You can also drag files from your PC into Library. Those are then
+  sent from your PC, which is slower for participants.
+
+
+-------------------------------------------------
+4. MAKE A COMPETITION (about 2 minutes)
+-------------------------------------------------
+Competitions, then "+ New competition". The tabs walk you through it in order:
+  1 Basics      name and description, plus options.
+  2 Entries     click "Add" (or "Add all"). Drag to set the seeding (#1 = top seed).
+  3 Clips       random clip, always the same clip, or chosen per matchup.
+                Click clips to include or exclude them.
+  4 Statistics  optional little labels such as "28.4 PPG".
+  5 Bracket     built for you. Odd numbers are fine: top seeds get byes, and
+                participants never see a bye.
+                Click two entries to swap them. Formats: 1 v 1, triple threats,
+                or triple threats where the top 2 go through.
+  6 Preview & publish   "Open preview" shows exactly what a participant sees
+                (test picks are never counted). Then "Publish now".
+
+
+-------------------------------------------------
+5. INVITE PEOPLE (their own private links)
+-------------------------------------------------
+1. Wait until the bottom-left of the dashboard says "Public link is ON"
+   (5–20 seconds after starting).
+2. Participants, then "+ Add people".
+   - Paste names, one per line, e.g.   Abbie, @abbie_tg
+   - Or type a number to make that many blank links. People enter their own
+     name and Telegram (or tick "I don't have Telegram").
+3. For each person:
+   - "Copy message" copies a ready-to-send invite with their link. Paste it into
+     Telegram, WhatsApp, a text, anywhere.
+   - "Telegram" opens Telegram's share screen with the link filled in.
+   - "Copy all invite messages" copies everyone's at once.
+4. Each link belongs to one person. Everyone you invite sees every published
+   competition in the season.
+5. The "⋯" button: make a new link (the old one stops working and progress is
+   kept), turn a link off or on, set an expiry date, or delete the person.
+
+IMPORTANT, the address can change: the free public link gets a NEW address
+each time the app (or the link) restarts. When that happens, the dashboard shows
+a yellow notice and old links stop working. Go to Participants, click "Copy all
+updated messages" and send them again.
+Tip: start the app once, send links, and leave it running until voting is done.
+
+
+-------------------------------------------------
+6. RESULTS
+-------------------------------------------------
+Results updates live: completion, champion picks, round-1 percentages, and each
+person's full bracket ("View bracket"). "Export CSV" opens in Excel or Google
+Sheets. "Copy summary" gives you a text summary you can post.
+"Close voting" on a competition freezes it. You can reopen it later.
+
+
+-------------------------------------------------
+7. SEASONS, BACKUPS, MOVING PCs
+-------------------------------------------------
+- Settings, "Start a new season" archives the year (results are kept and
+  still viewable) and starts fresh. Your library stays.
+- Backups happen automatically every day, plus whenever you publish or close.
+  They go in data\backups (the last 14 are kept). You can also add a second copy
+  folder, e.g. your OneDrive.
+- Everything (results, people, settings) lives in the "data" folder. To move to
+  another PC, copy the whole BCD_Ranking_Room folder.
+
+
+-------------------------------------------------
+8. IF SOMETHING GOES WRONG
+-------------------------------------------------
+- "Public link problem": check this PC's internet, then click "Restart link".
+  If it keeps failing (some school or work networks block it), go to Settings,
+  Public link, and choose "Alternative (http2)".
+- A participant says "can't connect": is the black window still open? Did the
+  address change (yellow notice)? Send them their updated link.
+- A participant's clip won't load: they tap "Try again". If Mega is busy, the app
+  automatically sends the clip from your PC instead.
+- Logs for troubleshooting: Settings, "Open logs folder".
+
+
+-------------------------------------------------
+HONEST LIMITS OF THE FREE SETUP
+-------------------------------------------------
+- Hosting is your PC. If it's off, asleep or offline, nobody can vote. Picks
+  already made are safe.
+- The public link comes from Cloudflare's free "quick tunnel" (no account).
+  Cloudflare describes it as a testing feature with no uptime guarantee. In
+  practice it is reliable, but its address changes on every restart, and
+  Cloudflare could change or limit the free service in future.
+- Mega's free plan limits how much each viewer can download in a period of
+  time. The limit counts per viewer, not against your account, so with clips
+  around 2 MB normal voting is far below it. If someone does hit it, their clips
+  come from your PC instead (slower, but it works).
+- Videos are played as they are and are not converted. Very large or unusual
+  formats may not play on some phones.
+- Tested in Chrome/Edge and with iPhone and Android phone simulation. Not yet
+  tested on a real iPhone, a real Android phone or a real Windows PC. Please do
+  one test run with a friend before your first real competition.
+- Up to a few hundred participants is fine. 60 people voting at the exact same
+  moment was tested.
