@@ -27,36 +27,32 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await o.click('#nav a[data-p="library"]');
   await o.waitForSelector("#drop");
   await o.setInputFiles("#files", CLIPS);
-  await o.waitForFunction(() => document.querySelectorAll(".clip[data-m]").length >= 7, null, { timeout: 20000 });
-  ok(true, "7 clips uploaded from PC");
-  if (MEGA) {
-    await o.fill("#mlink", MEGA);
-    await o.click("#madd");
-    await o.waitForFunction(() => /Found|files/.test(document.querySelector("#toast").textContent) || document.querySelector("#srcs .li"), null, { timeout: 30000 });
-    await o.waitForSelector("#drop");
-    ok(await o.locator("#srcs .li").count() >= 1, "Mega link added as a source");
-  }
-  // wait for thumbnails
-  await o.waitForFunction(() => !document.querySelector("#thumbprog") || !document.querySelector("#thumbprog").textContent, null, { timeout: 60000 });
+  await o.waitForSelector("#tray");
+  await o.waitForFunction(() => document.querySelectorAll("#tray .trow.done").length >= 7, null, { timeout: 60000 });
+  ok(true, "7 clips uploaded from PC with progress, each confirmed playable");
+  await o.screenshot({ path: `${OUT}/o2a_tray.png` });
+  await o.click("#trayx");
+  await o.click('[data-lt="videos"]');
+  await o.waitForSelector("#vgrid .clip");
   await sleep(500);
-  await o.click('#nav a[data-p="library"]');
-  await o.waitForSelector("#drop");
-  await sleep(500);
-  const thumbs = await o.locator(".clip img").count();
+  const thumbs = await o.locator("#vgrid .clip img").count();
   ok(thumbs >= 7, `thumbnails made in the browser (${thumbs})`);
   await o.screenshot({ path: `${OUT}/o2_library.png`, fullPage: true });
+  await o.selectOption("#vf", "loose");
 
   // make clips 1-5 their own entries (single plays)
   for (let i = 0; i < 5; i++) {
-    await o.locator(".clip[data-m]").first().click();
+    await o.locator("#vgrid .clip:not(.hidden)").first().click();
     await o.waitForSelector("#asent");
     await o.waitForSelector("#pv video", { timeout: 15000 });
     await o.click("#asent");
     await o.waitForSelector("#e-name");             // entry modal opens
     await o.click('#mbox button.ghost:has-text("Cancel")');
-    await o.waitForSelector("#drop");
-    await sleep(300);
+    await o.waitForSelector("#vgrid");
+    await sleep(400);
   }
+  await o.click('[data-lt="entries"]');
+  await o.waitForSelector("#newe");
   // a person-entry with 2 clips + stats
   await o.click("#newe");
   await o.fill("#e-name", "Marcus Reed");

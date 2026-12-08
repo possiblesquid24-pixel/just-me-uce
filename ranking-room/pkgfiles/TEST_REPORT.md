@@ -1,4 +1,4 @@
-# Test report — BCD Official Ranking Room 1.0
+# Test report — BCD Official Ranking Room 1.1
 
 All automated tests pass. Run on Linux with Chromium, using phone emulation (iPhone SE, iPhone 13, Pixel 7).
 
@@ -76,6 +76,33 @@ PASS closed competition refuses changes
 
 ALL PASS
 ```
+
+
+## Update 1.1 (19 new checks, all pass, plus every 1.0 test re-run and passing)
+```
+PASS delete warns that people voted: Delete “Best Play of 2026”?2 people have voted in it. Their votes for this competition are deleted too (a back
+PASS published competition with votes deleted
+PASS a backup was saved before deleting
+PASS 4 videos uploaded with progress, including a 100 MB one, each confirmed playable
+PASS each video became a competitor, added to this competition automatically
+PASS app keeps its own copies (11 files), no leftovers
+PASS picked a library video as a 5th competitor from inside the competition
+PASS Mega link read from inside the competition
+PASS can't delete a competitor that's in a live competition (clear message)
+PASS iphone round 1: whole frame shown, as large as fits, blurred fill: tall 174x309 in 174x446 | tall 174x309 in 174x446
+PASS iphone round 2: whole frame shown, as large as fits, blurred fill: tall 174x309 in 174x446 | tall 174x309 in 174x446
+PASS iphone round 3: whole frame shown, as large as fits, blurred fill: wide 328x184 in 362x185 | square 185x185 in 362x185
+PASS desktop round 1: whole frame shown, as large as fits, blurred fill: tall 353x628 in 517x628 | wide 517x291 in 517x628
+PASS deleted one video from its preview window
+PASS select mode counts 2
+PASS deleted 2 more with Select
+PASS deleted competitor leaves draft competitions, bracket rebuilt
+PASS no page errors
+ALL PASS
+```
+Also checked:
+- **Upgrading from 1.0 keeps everything.** I made 1.0 data with 60 voters, then opened it with 1.1. The results were identical, old invite links still worked, and deleting a competition removed it from participants' pages.
+- **Restarting the app keeps the same dashboard address** (port 8770). On Linux it could previously jump to 8772 after a quick restart.
 
 ## 3. Bracket engine (7 suites, all pass)
 - Every head-to-head size from 2 to 130 entries: correct number of byes, byes go to the top seeds, and exactly n−1 picks.

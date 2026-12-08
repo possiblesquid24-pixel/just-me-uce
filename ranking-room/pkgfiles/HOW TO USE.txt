@@ -1,4 +1,4 @@
-BCD OFFICIAL RANKING ROOM  ·  version 1.0
+BCD OFFICIAL RANKING ROOM  ·  version 1.1
 ===========================================
 
 Costs nothing. No account, no card, nothing to install.
@@ -37,35 +37,55 @@ your public link.
 
 
 -------------------------------------------------
-3. PUT YOUR VIDEOS ON MEGA
+3. ADD YOUR VIDEOS (two ways, mix them freely)
 -------------------------------------------------
-Your videos stay on Mega. Participants' phones load them straight from Mega.
+Everything happens inside the dashboard: "Video library" in the menu, or the
+"+ Add videos" button inside a competition (Entries step).
 
-Set it up once like this:
+A) FROM YOUR PC
+   Drag videos in (or "choose files"). A progress bar appears in the corner and
+   each video shows "Saved ✓ — plays fine" once it is checked. The app keeps
+   its own copy in its data\uploads folder, so you can delete the original
+   from your PC afterwards. Big files are fine.
+   Choose what the videos are:
+     - Each video is a different competitor (named after the file; rename any time)
+     - All of them belong to one competitor
+     - Just add them to the library
 
-   Ranking Room            <- one main folder
-     ├─ Luka Doncic        <- one subfolder per person (or team, or subject)
-     │    ├─ dunk1.mp4
-     │    └─ stepback.mp4
-     ├─ Jayson Tatum
-     │    └─ ...
-     └─ Game Winner vs Boston   <- one specific play can be its own folder too
+B) FROM MEGA (videos stay on Mega, phones play them straight from Mega,
+   nothing is stored on your PC)
+   Make one folder per competition with one subfolder per competitor:
 
-Then:
-1. In Mega, right-click the "Ranking Room" folder, then "Share" / "Copy link".
-   Keep the part after the # in the link. That part is the key.
-2. In the dashboard: Library, paste the link, click Add.
-   Each subfolder becomes an entry, and its videos become that entry's clips.
-3. Later you can add or remove videos in Mega, then click "Refresh from Mega".
+   Prettiest               <- share THIS folder's link
+     ├─ Abbie              <- one subfolder per competitor
+     │    └─ video.mp4
+     ├─ Jess
+     │    ├─ clip1.mp4
+     │    └─ clip2.mp4
+     └─ Maya
+          └─ video.mp4
+
+   In Mega: right-click the folder → Share → copy the link (keep the part after #).
+   In the app: "+ Add videos" → "From a Mega folder" → paste → Add folder.
+   Each subfolder becomes a competitor (added to the competition if you did it
+   from inside one). Added or removed videos in Mega? Click "Refresh from Mega".
+   Note: if you delete a video from Mega, it's gone from the app too.
+
+DELETING
+   - A video: click it → "Delete video". Or "Select" in Video library to delete
+     several at once. Copies saved on your PC are deleted; Mega files are not touched.
+   - A competitor: click it → "Delete competitor".
+   - A competition (even a published one with votes, e.g. test projects): the
+     bin icon on its card, or "Delete" at the top of the competition.
+     A backup is saved first, just in case.
 
 Tips:
-- MP4 (H.264) plays on every phone. iPhone .MOV files usually play too.
-  If a clip shows a red "!" in the Library, that phone format won't play in
-  browsers. Re-export it as MP4.
+- Every video is shown whole: vertical phone videos, widescreen and square
+  are never cropped or stretched; spare space gets a soft blurred fill.
+- MP4 (H.264) plays on every phone. iPhone .MOV usually plays too. If a video
+  shows a red "!" it won't play in browsers: re-export it as MP4.
 - Want one exact video used in a competition? In the competition's Clips step
-  choose "Always the same clip", then click the clip.
-- No Mega? You can also drag files from your PC into Library. Those are then
-  sent from your PC, which is slower for participants.
+  choose "Always the same clip", then click the video.
 
 
 -------------------------------------------------
@@ -73,7 +93,8 @@ Tips:
 -------------------------------------------------
 Competitions, then "+ New competition". The tabs walk you through it in order:
   1 Basics      name and description, plus options.
-  2 Entries     click "Add" (or "Add all"). Drag to set the seeding (#1 = top seed).
+  2 Entries     "+ Add videos" to upload or paste a Mega folder right here, or click
+                "Add" / "Add all" from the library. Drag to set the seeding (#1 = top seed).
   3 Clips       random clip, always the same clip, or chosen per matchup.
                 Click clips to include or exclude them.
   4 Statistics  optional little labels such as "28.4 PPG".
@@ -127,7 +148,8 @@ Sheets. "Copy summary" gives you a text summary you can post.
   still viewable) and starts fresh. Your library stays.
 - Backups happen automatically every day, plus whenever you publish or close.
   They go in data\backups (the last 14 are kept). You can also add a second copy
-  folder, e.g. your OneDrive.
+  folder, e.g. your OneDrive: it then also gets a copy of every video you
+  uploaded from your PC.
 - Everything (results, people, settings) lives in the "data" folder. To move to
   another PC, copy the whole BCD_Ranking_Room folder.
 
@@ -158,8 +180,9 @@ HONEST LIMITS OF THE FREE SETUP
   time. The limit counts per viewer, not against your account, so with clips
   around 2 MB normal voting is far below it. If someone does hit it, their clips
   come from your PC instead (slower, but it works).
-- Videos are played as they are and are not converted. Very large or unusual
-  formats may not play on some phones.
+- Videos are played as they are and are not converted. Phones download a
+  whole video before playing it (no streaming), so keep videos short (under
+  about 50 MB) for a quick start. Unusual formats may not play on some phones.
 - Tested in Chrome/Edge and with iPhone and Android phone simulation. Not yet
   tested on a real iPhone, a real Android phone or a real Windows PC. Please do
   one test run with a friend before your first real competition.

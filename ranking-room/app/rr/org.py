@@ -1,5 +1,5 @@
 """Organizer dashboard API. Listens on 127.0.0.1 only and is never on the public link."""
-import os, re, secrets, time, csv, io, json
+import hashlib, os, re, secrets, time, csv, io, json
 from fastapi import FastAPI, HTTPException, Request, Body, UploadFile, File, Form
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -131,7 +131,7 @@ def entry_view(e, with_media=True):
     e["metadata"] = db.j(e.get("metadata"), {})
     if with_media:
         e["media"] = [library.media_view(m) for m in db.q(
-            "SELECT m.* FROM entry_media em JOIN media m ON m.id=em.media_id WHERE em.entry_id=? ORDER BY em.sort, m.name", (e["id"],))]
+            "SELECT m.* FROM entry_media em JOIN media m ON m.id=em.media_id WHERE em.entry_id=? AND m.status!='deleted' ORDER BY em.sort, m.name", (e["id"],))]
     e["stats"] = {r["key"]: r["value"] for r in db.q("SELECT key,value FROM entry_stats WHERE entry_id=? AND competition_id=0", (e["id"],))}
     if e.get("parent_entry_id"):
         p = db.q1("SELECT name FROM entries WHERE id=?", (e["parent_entry_id"],))
@@ -144,8 +144,7 @@ def entry_view(e, with_media=True):
 def list_entries(q: str = "", inactive: int = 0):
     sql = "SELECT * FROM entries WHERE 1=1"
     args = []
-    if not inactive:
-        sql += " AND active=1"
+    sql += " AND active=1" if not inactive else " AND active>=0"
     if q:
         sql += " AND (name LIKE ? OR description LIKE ?)"
         args += [f"%{q}%", f"%{q}%"]
@@ -210,8 +209,24 @@ def media_as_entry(mid: int, body: dict = Body(default={})):
 def list_media(unassigned: int = 0):
     sql = "SELECT * FROM media WHERE status='ok'"
     if unassigned:
-        sql += " AND id NOT IN (SELECT media_id FROM entry_media)"
-    return [library.media_view(m) for m in db.q(sql + " ORDER BY name COLLATE NOCASE")]
+        sql += " AND id NOT IN (SELECT em.media_id FROM entry_media em JOIN entries e ON e.id=em.entry_id WHERE e.active>=0)"
+    links = {}
+    for r in db.q("SELECT em.media_id, em.entry_id FROM entry_media em JOIN entries e ON e.id=em.entry_id WHERE e.active>=0"):
+        links.setdefault(r["media_id"], []).append(r["entry_id"])
+    out = []
+    for m in db.q(sql + " ORDER BY name COLLATE NOCASE"):
+        v = library.media_view(m)
+        v["entries"] = links.get(m["id"], [])
+        out.append(v)
+    return out
+
+
+@app.get("/api/media/{mid:int}")
+def one_media(mid: int):
+    m = db.q1("SELECT * FROM media WHERE id=?", (mid,))
+    if not m:
+        raise HTTPException(404)
+    return library.media_view(m)
 
 
 @app.get("/api/media/needs_thumbs")
@@ -246,6 +261,64 @@ async def upload(files: list[UploadFile] = File(...), entry_id: int = Form(0)):
         except Exception as e:
             errors.append(str(e))
     return dict(media_ids=out, errors=errors)
+
+
+@app.post("/api/upload_one")
+async def upload_one(request: Request, name: str, entry_id: int = 0):
+    """One file, streamed straight to disk (no size limit, no memory spike). The browser shows the progress."""
+    tmp = os.path.join(config.UPLOADS, f".part-{secrets.token_hex(6)}")
+    h = hashlib.sha1()
+    size = 0
+    try:
+        with open(tmp, "wb") as f:
+            async for chunk in request.stream():
+                f.write(chunk)
+                h.update(chunk)
+                size += len(chunk)
+        if not size:
+            raise HTTPException(400, f"{name}: the file is empty")
+        mid = library.add_local_path(name, tmp, h.hexdigest()[:16], size, entry_id or None)
+        return dict(media_id=mid, size=size)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+@app.get("/api/media/{mid}/usage")
+def media_usage(mid: int):
+    return library.media_usage(mid)
+
+
+@app.delete("/api/media/{mid}")
+def delete_media(mid: int):
+    library.delete_media(mid)
+    return dict(ok=True)
+
+
+@app.delete("/api/entries/{eid}")
+def delete_entry(eid: int):
+    live = db.q("""SELECT c.name FROM competition_entries ce JOIN competitions c ON c.id=ce.competition_id
+                   WHERE ce.entry_id=? AND c.status!='draft'""", (eid,))
+    if live:
+        raise HTTPException(409, "This entry is in a published competition (" + ", ".join(r["name"] for r in live) +
+                            "). Delete that competition first, or use “Hide from library”.")
+    drafts = [r["competition_id"] for r in db.q("SELECT competition_id FROM competition_entries WHERE entry_id=?", (eid,))]
+    e = db.q1("SELECT * FROM entries WHERE id=?", (eid,))
+    db.x("DELETE FROM competition_entries WHERE entry_id=?", (eid,))
+    db.x("DELETE FROM entry_stats WHERE entry_id=?", (eid,))
+    db.x("UPDATE entries SET parent_entry_id=NULL WHERE parent_entry_id=?", (eid,))
+    if e and e["source_folder"]:
+        # a Mega folder: keep a hidden marker so “Refresh from Mega” doesn't bring it back
+        db.x("DELETE FROM entry_media WHERE entry_id=?", (eid,))
+        db.x("UPDATE entries SET active=-1, updated_at=? WHERE id=?", (time.time(), eid))
+    else:
+        db.x("DELETE FROM entry_media WHERE entry_id=?", (eid,))
+        db.x("DELETE FROM entries WHERE id=?", (eid,))
+    for cid in drafts:
+        comp.rebuild_bracket(cid)
+    return dict(ok=True, drafts_updated=len(drafts))
 
 
 @app.get("/t/{mid}.jpg")
@@ -456,9 +529,12 @@ def duplicate(cid: int):
 @app.delete("/api/competitions/{cid}")
 def delete_competition(cid: int):
     c = comp.get(cid)
-    v = comp_view(cid)
-    if c["status"] != "draft" or v["runs"]["n"]:
-        raise HTTPException(409, "Only drafts nobody has voted in can be deleted. Close it instead.")
+    if not c:
+        raise HTTPException(404)
+    if c["status"] != "draft":
+        db.backup("before-delete")
+    db.x("DELETE FROM picks WHERE run_id IN (SELECT id FROM runs WHERE competition_id=?)", (cid,))
+    db.x("DELETE FROM runs WHERE competition_id=?", (cid,))
     for t in ("competition_entries", "match_media", "media_choice"):
         db.x(f"DELETE FROM {t} WHERE competition_id=?", (cid,))
     db.x("DELETE FROM entry_stats WHERE competition_id=?", (cid,))

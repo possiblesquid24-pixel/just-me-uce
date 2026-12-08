@@ -23,6 +23,8 @@ def running_instance():
 def free_port(prefs):
     for p in prefs:
         s = socket.socket()
+        if not config.IS_WIN:      # same rule uvicorn uses, so a quick restart keeps the same port
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             s.bind(("127.0.0.1", p)); s.close(); return p
         except OSError:

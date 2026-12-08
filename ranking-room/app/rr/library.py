@@ -30,9 +30,11 @@ def sync_source(sid):
         seen.add(f["handle"])
         row = db.q1("SELECT * FROM media WHERE source_id=? AND mega_handle=?", (sid, f["handle"]))
         if row:
-            db.x("UPDATE media SET name=?, description=?, size_bytes=?, mega_key=?, mega_folder=?, mega_parent=?, status='ok', updated_at=? WHERE id=?",
+            db.x("UPDATE media SET name=?, description=?, size_bytes=?, mega_key=?, mega_folder=?, mega_parent=?, status=CASE WHEN status='deleted' THEN 'deleted' ELSE 'ok' END, updated_at=? WHERE id=?",
                  (f["name"], f["description"], f["size"], f["key"], f["folder"], f["parent"], now, row["id"]))
             mid = row["id"]
+            if row["status"] == "deleted":
+                continue
         else:
             mid = db.x("""INSERT INTO media(source_id,kind,mega_handle,mega_key,mega_folder,mega_parent,name,description,size_bytes,
                           playable,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -42,20 +44,22 @@ def sync_source(sid):
         ef = entry_folder(f["parent"]) if listing["kind"] == "folder" else None
         if ef:
             if ef not in entry_for_folder:
-                e = db.q1("SELECT id FROM entries WHERE source_id=? AND source_folder=?", (sid, ef))
+                e = db.q1("SELECT id, active FROM entries WHERE source_id=? AND source_folder=?", (sid, ef))
                 if not e:
                     eid = db.x("INSERT INTO entries(kind,name,description,source_id,source_folder,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
                                ("subject", folders[ef]["name"], "", sid, ef, 1, now, now))
                     new_entries += 1
                 else:
-                    eid = e["id"]
+                    eid = None if e["active"] == -1 else e["id"]      # deleted by the organizer: stays deleted
                 entry_for_folder[ef] = eid
-            db.x("INSERT OR IGNORE INTO entry_media(entry_id,media_id,sort) VALUES(?,?,?)", (entry_for_folder[ef], mid, 0))
+            if entry_for_folder[ef]:
+                db.x("INSERT OR IGNORE INTO entry_media(entry_id,media_id,sort) VALUES(?,?,?)", (entry_for_folder[ef], mid, 0))
     gone = db.q("SELECT id, mega_handle FROM media WHERE source_id=? AND status='ok'", (sid,))
     missing = [g["id"] for g in gone if g["mega_handle"] not in seen]
     for m in missing:
         db.x("UPDATE media SET status='missing', updated_at=? WHERE id=?", (now, m))
     report = dict(files=len(seen), new_media=new_media, new_entries=new_entries, missing=len(missing),
+                  entry_ids=[r["id"] for r in db.q("SELECT id FROM entries WHERE source_id=? AND active=1 ORDER BY name COLLATE NOCASE", (sid,))],
                   skipped=sum(1 for f in listing["files"] if not f["kind"]), at=now)
     db.x("UPDATE sources SET last_sync_at=?, sync_report=?, folder_handle=?, label=COALESCE(NULLIF(label,''),?) WHERE id=?",
          (now, db.dumps(report), listing["handle"], folders.get(root, {}).get("name") if root else None, sid))
@@ -137,3 +141,62 @@ def media_view(m):
                 duration=m["duration_s"], w=m["width"], h=m["height"], status=m["status"], playable=m["playable"],
                 thumb=f"/t/{m['id']}.jpg" if m["thumb"] else None, local=bool(m["local_path"]),
                 mega=dict(h=m["mega_handle"], k=m["mega_key"], n=m["mega_folder"]) if m["mega_key"] else None)
+
+
+def add_local_path(filename, tmp_path, h, size, entry_id=None):
+    """A file streamed from the PC to a temporary file: keep a permanent copy in data/uploads."""
+    name = os.path.basename(filename or "file")
+    kind = mega.kind_of(name)
+    if not kind:
+        raise ValueError(f"{name}: only videos (mp4, mov, webm) and images (jpg, png, webp) can be added")
+    ext = os.path.splitext(name)[1].lower()
+    if kind == "video" and ext not in mega.BROWSER_VIDEO:
+        raise ValueError(f"{name}: this video type does not play in phone browsers. Use MP4.")
+    if kind == "image":
+        with open(tmp_path, "rb") as f:
+            return add_local_file(name, f.read(), entry_id)
+    sid = local_source()
+    ex = db.q1("SELECT id, status FROM media WHERE source_id=? AND mega_handle=?", (sid, "local:" + h))
+    now = time.time()
+    if ex:
+        mid = ex["id"]
+        if ex["status"] != "ok":          # added again after being deleted
+            path = os.path.join(config.UPLOADS, h + ext)
+            shutil.copyfile(tmp_path, path)
+            db.x("UPDATE media SET status='ok', local_path=?, name=?, updated_at=? WHERE id=?", (path, name, now, mid))
+    else:
+        path = os.path.join(config.UPLOADS, h + ext)
+        shutil.copyfile(tmp_path, path)
+        mid = db.x("""INSERT INTO media(source_id,kind,mega_handle,name,size_bytes,local_path,playable,status,created_at,updated_at)
+                      VALUES(?,?,?,?,?,?,?,?,?,?)""", (sid, kind, "local:" + h, name, size, path, None, "ok", now, now))
+    if entry_id:
+        db.x("INSERT OR IGNORE INTO entry_media(entry_id,media_id,sort) VALUES(?,?,?)", (entry_id, mid, 0))
+    return mid
+
+
+def media_usage(mid):
+    """Where a clip is used, so the organizer is warned before deleting it."""
+    rows = db.q("""SELECT DISTINCT c.id, c.name, c.status FROM entry_media em
+                   JOIN competition_entries ce ON ce.entry_id=em.entry_id JOIN competitions c ON c.id=ce.competition_id
+                   WHERE em.media_id=?""", (mid,))
+    ents = db.q("SELECT e.id, e.name FROM entry_media em JOIN entries e ON e.id=em.entry_id WHERE em.media_id=? AND e.active>=0", (mid,))
+    return dict(entries=ents, live=[r for r in rows if r["status"] != "draft"], drafts=[r for r in rows if r["status"] == "draft"])
+
+
+def delete_media(mid):
+    """Remove a clip from the app. A copy saved on this PC is deleted from disk; a Mega clip stays on Mega but
+    is not brought back by “Refresh from Mega”."""
+    m = db.q1("SELECT * FROM media WHERE id=?", (mid,))
+    if not m:
+        return
+    db.x("DELETE FROM entry_media WHERE media_id=?", (mid,))
+    db.x("UPDATE competition_entries SET fixed_media_id=NULL WHERE fixed_media_id=?", (mid,))
+    db.x("DELETE FROM match_media WHERE media_id=?", (mid,))
+    db.x("DELETE FROM media_choice WHERE media_id=?", (mid,))
+    db.x("UPDATE entries SET thumb_media_id=NULL WHERE thumb_media_id=?", (mid,))
+    db.x("UPDATE media SET status='deleted', local_path=NULL, updated_at=? WHERE id=?", (time.time(), mid))
+    if m["local_path"] and not db.q1("SELECT id FROM media WHERE local_path=? AND id!=?", (m["local_path"], mid)):
+        try:
+            os.remove(m["local_path"])
+        except OSError:
+            pass

@@ -72,6 +72,7 @@ async function makeThumbs() {
     THUMBS.total = list.length; THUMBS.done = 0;
     for (const m of list) {
       paintThumbProgress();
+      if (UP.verifying.has(m.id)) { THUMBS.done++; continue; }
       try {
         const { url } = await MegaClip.load(m, `/v/${m.id}`);
         const blob = await frameOf(url);
@@ -113,7 +114,7 @@ async function home(soft) {
   const comps = soft && S._homeComps ? S._homeComps : await api("/api/competitions");
   S._homeComps = comps;
   const steps = [
-    ["Add your videos", "Paste your Mega folder link in Library (or add files from this PC).", c.media > 0, "library"],
+    ["Add your videos", "Upload from your PC or add a Mega folder in Video library.", c.media > 0, "library"],
     ["Create a competition", "Pick entries, choose clips, build the bracket.", c.competitions > 0, "competitions"],
     ["Publish it", "Check the preview, then publish.", comps.some((x) => x.status !== "draft"), "competitions"],
     ["Invite people", "Add names and send each person their own link.", c.participants > 0, "participants"],
@@ -143,10 +144,19 @@ async function home(soft) {
 }
 function compCard(x) {
   const p = x.started ? Math.round((100 * x.submitted) / Math.max(1, x.started)) : 0;
-  return `<div class="panel" style="cursor:pointer" onclick="go('comp/${x.id}')"><div class="row"><b class="grow">${esc(x.name)}</b>
-    <span class="pill ${x.status}">${x.status === "published" ? "LIVE" : x.status.toUpperCase()}</span></div>
+  return `<div class="panel ccard" style="cursor:pointer" onclick="go('comp/${x.id}')"><div class="row"><b class="grow">${esc(x.name)}</b>
+    <span class="pill ${x.status}">${x.status === "published" ? "LIVE" : x.status.toUpperCase()}</span>
+    <button class="small ghost xdel" title="Delete competition" onclick="event.stopPropagation();deleteComp(${x.id})">🗑</button></div>
     <div class="sub" style="margin:6px 0 10px">${x.entries} entries · ${x.started} voting · ${x.submitted} submitted</div>
     <div class="mini"><i style="width:${p}%"></i></div></div>`;
+}
+async function deleteComp(cid) {
+  const c = await api(`/api/competitions/${cid}`);
+  const voted = c.runs.n || 0;
+  const text = voted ? `${voted} ${voted === 1 ? "person has" : "people have"} voted in it. Their votes for this competition are deleted too (a backup is saved first, just in case). Your videos and competitors are not affected.`
+    : "This can't be undone. Your videos and competitors are not affected.";
+  if (!(await confirmBox(`Delete “${c.name}”?`, text, "Delete competition", true))) return;
+  await guard(async () => { await api(`/api/competitions/${cid}`, { method: "DELETE" }); toast("Competition deleted"); if (S.page === "comp") go("competitions"); else route(); });
 }
 async function newComp() {
   modal(`<h2>New competition</h2><div class="grid"><input id="nc-name" placeholder="Name, e.g. Best Dunk of 2026" maxlength="80">
@@ -160,71 +170,231 @@ async function newComp() {
 }
 
 // ------------------------------------------------------------------ LIBRARY
+function refresh() { if (S.page === "comp" && S.comp) compEditor(S.comp.id, true); else if (S.page === "library") library(); else route(); }
 async function library() {
-  const [sources, entries, loose] = await Promise.all([api("/api/sources"), api("/api/entries"), api("/api/media?unassigned=1")]);
-  S.entriesAll = entries;
+  const [sources, entries, media] = await Promise.all([api("/api/sources"), api("/api/entries"), api("/api/media")]);
+  S.entriesAll = entries; S.mediaAll = media;
+  const lt = S.libTab || "entries";
+  const loose = media.filter((m) => !m.entries || !m.entries.length);
   $("#main").innerHTML = `
-    <div class="head"><div><h1>Library</h1><div class="sub">Entries and clips you can reuse in any competition. Your files stay on Mega.</div></div>
-      <div class="row"><span id="thumbprog" class="sub"></span><button class="ghost" id="newe">+ New entry</button></div></div>
+    <div class="head"><div><h1>Video library</h1><div class="sub">Every video and competitor, ready to use in any competition.</div></div>
+      <div class="row"><span id="thumbprog" class="sub"></span><button class="primary" id="addv">+ Add videos</button></div></div>
     <div class="two">
+      <div class="panel"><h2>Upload from this PC</h2>
+        <div class="drop" id="drop">Drop videos or pictures here, or <a id="pick">choose files</a><input type="file" id="files" multiple accept="video/mp4,video/quicktime,video/webm,image/*" class="hidden"></div>
+        <div class="note" style="margin-top:8px">The app keeps its own copy, so you can delete the original from your PC afterwards.</div></div>
       <div class="panel"><h2>Mega folders</h2>
-        <div class="note" style="margin-bottom:10px">In Mega: right-click your <b>Ranking Room</b> folder → <b>Share link</b> → copy (keep the key). Each subfolder becomes an entry; its clips become that entry's videos.</div>
-        <div class="row"><input id="mlink" class="grow" placeholder="https://mega.nz/folder/…#…" style="flex:1;min-width:220px"><button class="primary" id="madd">Add</button></div>
-        <div id="srcs" style="margin-top:12px">${sources.filter((s) => s.kind === "mega").map((s) => `<div class="li" style="margin-bottom:6px"><div class="grow"><b>${esc(s.label || "Mega link")}</b>
-          <span>${s.sync_report ? `${s.sync_report.files} files · ${s.sync_report.new_entries || 0} new entries last time · ${s.sync_report.missing || 0} missing` : ""} · synced ${ago(s.last_sync_at)}</span></div>
-          <button class="small ghost" data-sync="${s.id}">Refresh from Mega</button><button class="small ghost" data-delsrc="${s.id}">Remove</button></div>`).join("") || `<div class="sub">No Mega links yet.</div>`}</div>
-      </div>
-      <div class="panel"><h2>Add files from this PC</h2>
-        <div class="drop" id="drop">Drop images or MP4 videos here, or <a id="pick">choose files</a><input type="file" id="files" multiple accept="video/mp4,video/quicktime,video/webm,image/*" class="hidden"></div>
-        <div class="note" style="margin-top:8px">Clips on Mega are best: participants then load them from Mega, not from your PC.</div></div>
+        <div id="srcs">${sources.filter((s) => s.kind === "mega").map((s) => `<div class="li" style="margin-bottom:6px"><div class="grow"><b>${esc(s.label || "Mega link")}</b>
+          <span>${s.sync_report ? `${s.sync_report.files} videos${s.sync_report.missing ? ` · ${s.sync_report.missing} missing` : ""}` : ""} · checked ${ago(s.last_sync_at)}</span></div>
+          <button class="small ghost" data-sync="${s.id}">Refresh from Mega</button><button class="small ghost" data-delsrc="${s.id}">Remove</button></div>`).join("") || `<div class="sub" style="margin-bottom:8px">No Mega folders yet.</div>`}</div>
+        <button class="small ghost" id="addmega" style="margin-top:6px">+ Add a Mega folder</button></div>
     </div>
-    <h3>ENTRIES (${entries.length})</h3>
-    <div class="row" style="margin-bottom:12px"><input id="eq" placeholder="Search entries" style="max-width:320px"></div>
-    <div class="cards" id="ecards">${entries.map(entryCard).join("") || `<div class="empty">No entries yet. Add a Mega folder, or create one with “+ New entry”.</div>`}</div>
-    ${loose.length ? `<h3>CLIPS NOT IN ANY ENTRY (${loose.length})</h3><div class="note" style="margin-bottom:10px">Click a clip to preview it, make it its own entry (an individual play), or add it to an entry.</div>
-      <div class="clips">${loose.map((m) => clipHTML(m)).join("")}</div>` : ""}`;
+    <div class="row" style="margin:22px 0 12px">
+      <div class="seg2"><button data-lt="entries" class="${lt === "entries" ? "on" : ""}">Competitors (${entries.length})</button><button data-lt="videos" class="${lt === "videos" ? "on" : ""}">All videos (${media.length})</button></div>
+      <input id="lq" placeholder="Search" style="max-width:280px">
+      ${lt === "videos" ? `<select id="vf" style="max-width:220px">${[["all", "All videos"], ["loose", "Not used by a competitor"], ["mega", "On Mega"], ["pc", "Saved on this PC"]].map(([k, l]) => `<option value="${k}" ${S.vf === k ? "selected" : ""}>${l}</option>`).join("")}</select>` : ""}
+      <span class="grow"></span>
+      ${lt === "entries" ? `<button class="ghost" id="newe">+ New competitor</button>` : ""}
+      <button class="ghost" id="selmode">${S.selMode ? "Done selecting" : "Select"}</button></div>
+    ${S.selMode ? `<div class="banner" id="selbar2"><span class="grow">Click to select. <b id="seln">0</b> selected.</span>
+      ${lt === "videos" ? `<button class="ghost" id="bulkown">Make each a competitor</button>` : ""}<button class="danger" id="bulkdel">Delete selected</button></div>` : ""}
+    ${lt === "entries" ? `<div class="cards" id="ecards">${entries.map(entryCard).join("") || `<div class="empty">No competitors yet. Click “+ Add videos”, or add a Mega folder.</div>`}</div>` :
+      `<div class="clips" id="vgrid">${media.map((m) => clipHTML(m, { badge: m.local ? "PC" : m.mega ? "MEGA" : "" })).join("") || `<div class="empty">No videos yet. Click “+ Add videos”.</div>`}</div>`}`;
   paintThumbProgress();
-  $("#madd").onclick = () => guard(async () => {
-    $("#madd").disabled = true; $("#madd").innerHTML = `<span class="spin"></span> Reading Mega…`;
-    try { const r = await api("/api/sources", { method: "POST", body: { url: $("#mlink").value } });
-      toast(`Found ${r.report.files} files · ${r.report.new_entries} new entries`); } finally { library(); makeThumbs(); }
-  });
+  $("#addv").onclick = () => addVideos({});
+  $("#addmega").onclick = () => addVideos({ tab: "mega" });
+  $$("[data-lt]").forEach((b) => (b.onclick = () => { S.libTab = b.dataset.lt; S.selMode = false; library(); }));
   $$("[data-sync]").forEach((b) => (b.onclick = () => guard(async () => { b.innerHTML = `<span class="spin"></span>`; const r = await api(`/api/sources/${b.dataset.sync}/sync`, { method: "POST" });
-    toast(`${r.files} files · ${r.new_media} new clips · ${r.new_entries} new entries`); library(); makeThumbs(); })));
-  $$("[data-delsrc]").forEach((b) => (b.onclick = async () => { if (await confirmBox("Remove this Mega link?", "Its clips will be marked missing. Entries and past results are kept.", "Remove", true)) guard(async () => { await api(`/api/sources/${b.dataset.delsrc}`, { method: "DELETE" }); library(); }); }));
-  $("#newe").onclick = () => entryModal(null);
-  $$("#ecards .ecard").forEach((c) => (c.onclick = () => entryModal(+c.dataset.e)));
-  $$(".clip[data-m]").forEach((c) => (c.onclick = () => clipModal(loose.find((m) => m.id === +c.dataset.m))));
-  $("#eq").oninput = () => { const q = $("#eq").value.toLowerCase(); $$("#ecards .ecard").forEach((c) => c.classList.toggle("hidden", !c.textContent.toLowerCase().includes(q))); };
+    toast(`${r.files} videos · ${r.new_media} new · ${r.new_entries} new competitors`); library(); makeThumbs(); })));
+  $$("[data-delsrc]").forEach((b) => (b.onclick = async () => { if (await confirmBox("Remove this Mega folder?", "The app stops reading it. Your files on Mega are not touched. Competitors made from it stay until you delete them.", "Remove", true)) guard(async () => { await api(`/api/sources/${b.dataset.delsrc}`, { method: "DELETE" }); library(); }); }));
+  if ($("#newe")) $("#newe").onclick = () => entryModal(null);
+  const sel = new Set();
+  const paintSel = () => { if ($("#seln")) $("#seln").textContent = sel.size; };
+  $("#selmode").onclick = () => { S.selMode = !S.selMode; library(); };
+  $$("#ecards .ecard").forEach((c) => (c.onclick = () => {
+    if (!S.selMode) return entryModal(+c.dataset.e);
+    const id = +c.dataset.e; sel.has(id) ? sel.delete(id) : sel.add(id); c.classList.toggle("sel", sel.has(id)); paintSel();
+  }));
+  $$("#vgrid .clip").forEach((c) => (c.onclick = () => {
+    if (!S.selMode) return clipModal(media.find((m) => m.id === +c.dataset.m));
+    const id = +c.dataset.m; sel.has(id) ? sel.delete(id) : sel.add(id); c.classList.toggle("on", sel.has(id)); paintSel();
+  }));
+  if ($("#bulkdel")) $("#bulkdel").onclick = async () => {
+    if (!sel.size) return toast("Select something first");
+    const what = lt === "entries" ? `${sel.size} competitor${sel.size > 1 ? "s" : ""}` : `${sel.size} video${sel.size > 1 ? "s" : ""}`;
+    if (!(await confirmBox(`Delete ${what}?`, lt === "entries" ? "They are removed from the library and from draft competitions. Their videos stay in “All videos”." :
+      "They are removed from the app. Copies saved on this PC are deleted; files on Mega are not touched.", "Delete", true))) return;
+    const errs = [];
+    for (const id of sel) { try { await api(lt === "entries" ? `/api/entries/${id}` : `/api/media/${id}`, { method: "DELETE" }); } catch (e) { errs.push(e.message); } }
+    toast(errs.length ? errs[0] : "Deleted", errs.length ? 7000 : 2200); S.selMode = false; library();
+  };
+  if ($("#bulkown")) $("#bulkown").onclick = () => guard(async () => {
+    if (!sel.size) return toast("Select videos first");
+    for (const id of sel) await api(`/api/media/${id}/as_entry`, { method: "POST", body: {} });
+    toast(`${sel.size} competitor${sel.size > 1 ? "s" : ""} created`); S.selMode = false; S.libTab = "entries"; library();
+  });
+  const filt = () => {
+    const q = $("#lq").value.toLowerCase(), vf = $("#vf") ? $("#vf").value : "all";
+    $$("#ecards .ecard, #vgrid .clip").forEach((c) => {
+      const m = c.dataset.m && media.find((x) => x.id === +c.dataset.m);
+      const okf = !m || vf === "all" || (vf === "loose" && loose.includes(m)) || (vf === "mega" && m.mega) || (vf === "pc" && m.local);
+      c.classList.toggle("hidden", !okf || !c.textContent.toLowerCase().includes(q));
+    });
+  };
+  $("#lq").oninput = filt;
+  if ($("#vf")) $("#vf").onchange = () => { S.vf = $("#vf").value; filt(); };
+  filt();
   const drop = $("#drop"), files = $("#files");
   $("#pick").onclick = () => files.click();
-  files.onchange = () => uploadFiles(files.files);
-  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("on"); };
-  drop.ondragleave = () => drop.classList.remove("on");
-  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("on"); uploadFiles(e.dataTransfer.files); };
+  files.onchange = () => uploadFiles(files.files, { mode: "library" });
+  dropZone(drop, (fl) => uploadFiles(fl, { mode: "library" }));
   makeThumbs();
 }
-async function uploadFiles(list, entryId) {
-  if (!list || !list.length) return;
-  const fd = new FormData();
-  [...list].forEach((f) => fd.append("files", f));
-  fd.append("entry_id", entryId || 0);
-  toast(`Adding ${list.length} file(s)…`, 6000);
-  const r = await guard(() => api("/api/upload", { method: "POST", form: fd }));
-  if (r) { toast(`${r.media_ids.length} added${r.errors.length ? " · " + r.errors.join(" ") : ""}`, r.errors.length ? 7000 : 2500); }
-  if (entryId) entryModal(entryId); else library();
-  makeThumbs();
+function dropZone(el, fn) {
+  el.ondragover = (e) => { e.preventDefault(); el.classList.add("on"); };
+  el.ondragleave = () => el.classList.remove("on");
+  el.ondrop = (e) => { e.preventDefault(); el.classList.remove("on"); fn(e.dataTransfer.files); };
+}
+
+// One window for adding videos, used by the library and inside a competition.
+// ctx: { cid } adds what you add to that competition; { tab: "mega" } opens on Mega.
+function addVideos(ctx) {
+  const inComp = !!ctx.cid;
+  const ents = S.entriesAll || [];
+  const tab = ctx.tab || "pc";
+  modal(`<h2>Add videos${inComp ? ` to “${esc(S.comp.name)}”` : ""}</h2>
+    <div class="seg2" style="margin-bottom:14px"><button data-at="pc" class="${tab === "pc" ? "on" : ""}">From this PC</button><button data-at="mega" class="${tab === "mega" ? "on" : ""}">From a Mega folder</button>${inComp ? `<button data-at="lib" class="${tab === "lib" ? "on" : ""}">From the library</button>` : ""}</div>
+    <div id="at-pc" class="${tab === "pc" ? "" : "hidden"}">
+      <div class="drop" id="drop2" style="padding:34px">Drop videos here, or <a id="pick2">choose files</a><input type="file" id="files2" multiple accept="video/mp4,video/quicktime,video/webm,image/*" class="hidden"></div>
+      <h3>WHAT ARE THESE VIDEOS?</h3>
+      <div class="grid">
+        <label class="opt"><input type="radio" name="um" value="each" ${inComp ? "checked" : ""}><div><b>Each video is a different competitor</b><span>Named after the file (you can rename later).${inComp ? " Added to this competition." : ""}</span></div></label>
+        <label class="opt"><input type="radio" name="um" value="one"><div><b>All of them belong to one competitor</b><span><select id="um-ent" style="margin-top:6px"><option value="new">New competitor…</option>${ents.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select>
+          <input id="um-name" placeholder="Competitor's name" style="margin-top:6px"></span></div></label>
+        ${inComp ? "" : `<label class="opt"><input type="radio" name="um" value="library" checked><div><b>Just add them to the library</b><span>Sort them out later.</span></div></label>`}
+      </div>
+      <div class="note" style="margin-top:10px">Uploads continue in the corner while you keep working. The app keeps its own copy of each video.</div></div>
+    <div id="at-mega" class="${tab === "mega" ? "" : "hidden"}">
+      <p class="note">Make one folder in Mega for the competition (e.g. <b>Prettiest</b>) with one subfolder per competitor, holding their videos. In Mega: right-click the folder → <b>Share</b> → copy the link (keep the part after #).</p>
+      <div class="row"><input id="mlink2" placeholder="https://mega.nz/folder/…#…" style="flex:1"><button class="primary" id="madd2">Add folder</button></div>
+      <div class="note" style="margin-top:8px">Each subfolder becomes a competitor${inComp ? " and is added to this competition" : ""}. Videos stay on Mega; phones play them straight from Mega.</div></div>
+    ${inComp ? `<div id="at-lib" class="${tab === "lib" ? "" : "hidden"}"><input id="aq" placeholder="Search videos" style="margin-bottom:10px">
+      <div class="clips" id="pickgrid" style="max-height:46vh;overflow:auto"></div>
+      <div class="row" style="margin-top:12px"><span class="sub grow" id="pickn">Click videos to select them.</span><button class="primary" id="pickgo">Add as competitors</button></div></div>` : ""}
+    <div class="foot"><button class="ghost" onclick="closeModal()">Close</button></div>`, true);
+  $$("[data-at]").forEach((b) => (b.onclick = () => { $$("[data-at]").forEach((x) => x.classList.toggle("on", x === b)); ["pc", "mega", "lib"].forEach((k) => $(`#at-${k}`) && $(`#at-${k}`).classList.toggle("hidden", k !== b.dataset.at)); if (b.dataset.at === "lib") fillPick(); }));
+  const startUpload = (fl) => {
+    if (!fl || !fl.length) return;
+    const mode = ($('input[name="um"]:checked') || {}).value || "library";
+    const entSel = $("#um-ent").value, newName = $("#um-name").value.trim();
+    if (mode === "one" && entSel === "new" && !newName) return toast("Type the competitor's name first");
+    closeModal();
+    uploadFiles(fl, { mode, entryId: entSel !== "new" ? +entSel : 0, newName, cid: ctx.cid });
+  };
+  $("#pick2").onclick = () => $("#files2").click();
+  $("#files2").onchange = () => startUpload($("#files2").files);
+  dropZone($("#drop2"), startUpload);
+  $("#um-ent").onchange = () => $("#um-name").classList.toggle("hidden", $("#um-ent").value !== "new");
+  $("#madd2").onclick = () => guard(async () => {
+    const b = $("#madd2"); b.disabled = true; b.innerHTML = `<span class="spin"></span> Reading Mega…`;
+    try {
+      const r = await api("/api/sources", { method: "POST", body: { url: $("#mlink2").value } });
+      if (inComp) await addToComp(ctx.cid, r.report.entry_ids || []);
+      closeModal(); toast(`Found ${r.report.files} videos · ${r.report.new_entries} competitors${inComp ? " added" : ""}`, 4000);
+      makeThumbs(); refresh();
+    } finally { if ($("#madd2")) { b.disabled = false; b.textContent = "Add folder"; } }
+  });
+  async function fillPick() {
+    const media = await api("/api/media");
+    const sel = new Set();
+    $("#pickgrid").innerHTML = media.map((m) => clipHTML(m)).join("") || `<div class="sub">The library is empty.</div>`;
+    $$("#pickgrid .clip").forEach((c) => (c.onclick = () => { const id = +c.dataset.m; sel.has(id) ? sel.delete(id) : sel.add(id); c.classList.toggle("on", sel.has(id)); $("#pickn").textContent = `${sel.size} selected`; }));
+    $("#aq").oninput = () => { const q = $("#aq").value.toLowerCase(); $$("#pickgrid .clip").forEach((c) => c.classList.toggle("hidden", !c.textContent.toLowerCase().includes(q))); };
+    $("#pickgo").onclick = () => guard(async () => {
+      if (!sel.size) return toast("Select videos first");
+      const ids = [];
+      for (const id of sel) ids.push((await api(`/api/media/${id}/as_entry`, { method: "POST", body: {} })).id);
+      await addToComp(ctx.cid, ids); closeModal(); toast(`${ids.length} competitor${ids.length > 1 ? "s" : ""} added`); refresh();
+    });
+  }
+}
+async function addToComp(cid, entryIds) {
+  const c = await api(`/api/competitions/${cid}`);
+  if (c.status !== "draft") return;
+  const cur = c.entries.map((e) => e.id);
+  const ids = [...cur, ...entryIds.filter((x) => !cur.includes(x))];
+  if (ids.length !== cur.length) await api(`/api/competitions/${cid}/entries`, { method: "PUT", body: { entry_ids: ids } });
+}
+
+// ------------------------------------------------------------------ uploads with progress (corner tray)
+const UP = { queue: [], busy: false, verifying: new Set() };
+function trayRow(f) {
+  let tray = $("#tray");
+  if (!tray) { document.body.insertAdjacentHTML("beforeend", `<div id="tray"><div class="th"><b>Uploads</b><button class="small ghost" id="trayx">Hide</button></div><div id="traylist"></div></div>`); tray = $("#tray"); $("#trayx").onclick = () => tray.remove(); }
+  const id = "u" + Math.random().toString(36).slice(2, 9);
+  $("#traylist").insertAdjacentHTML("afterbegin", `<div class="trow" id="${id}"><div class="nm">${esc(f.name)}</div><div class="mini"><i style="width:0%"></i></div><div class="st">Waiting…</div></div>`);
+  return { set(pct, text, cls) { const r = $("#" + id); if (!r) return; if (pct != null) $("i", r).style.width = pct + "%"; if (text) $(".st", r).textContent = text; if (cls) r.className = "trow " + cls; } };
+}
+function sendFile(f, entryId, row) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", `/api/upload_one?name=${encodeURIComponent(f.name)}&entry_id=${entryId || 0}`);
+    x.upload.onprogress = (e) => { if (e.lengthComputable) row.set(Math.round((95 * e.loaded) / e.total), `Uploading ${Math.round((100 * e.loaded) / e.total)}% · ${(f.size / 1e6).toFixed(1)} MB`); };
+    x.onload = () => { let d = {}; try { d = JSON.parse(x.responseText); } catch (e) {} x.status < 300 ? resolve(d) : reject(new Error(d.detail || "Upload failed")); };
+    x.onerror = () => reject(new Error("Upload failed — is the app still running?"));
+    x.send(f);
+  });
+}
+async function verifyClip(mid) {
+  const m = await api(`/api/media/${mid}`);
+  if (m.kind !== "video") return true;
+  UP.verifying.add(mid);
+  try {
+    const { url } = await MegaClip.load(m, `/v/${m.id}`);
+    const fr = await frameOf(url);
+    await api(`/api/media/${m.id}/thumb?w=${fr.w}&h=${fr.h}&duration=${fr.d}`, { method: "POST", raw: fr.blob });
+    return true;
+  } catch (e) {
+    if (String(e).includes("decode")) await api(`/api/media/${mid}/unplayable`, { method: "POST", body: {} }).catch(() => {});
+    return false;
+  } finally { UP.verifying.delete(mid); }
+}
+async function uploadFiles(list, opt = {}) {
+  const files = [...(list || [])];
+  if (!files.length) return;
+  let entryId = opt.mode === "one" ? opt.entryId : 0;
+  if (opt.mode === "one" && !entryId) entryId = (await api("/api/entries", { method: "POST", body: { name: opt.newName } })).id;
+  if (opt.entryId && opt.mode === "entry") entryId = opt.entryId;
+  const made = [];
+  let ok = 0;
+  for (const f of files) {
+    const row = trayRow(f);
+    try {
+      const r = await sendFile(f, entryId, row);
+      row.set(97, "Checking it plays…");
+      const plays = await verifyClip(r.media_id);
+      if (opt.mode === "each") made.push((await api(`/api/media/${r.media_id}/as_entry`, { method: "POST", body: {} })).id);
+      row.set(100, plays ? "Saved ✓ — plays fine" : "Saved, but this format won't play in browsers. Re-export as MP4.", plays ? "done" : "warn");
+      ok++;
+    } catch (e) { row.set(100, e.message, "bad"); }
+  }
+  if (opt.cid) {
+    if (opt.mode === "each" && made.length) await addToComp(opt.cid, made);
+    if (opt.mode === "one" && entryId) await addToComp(opt.cid, [entryId]);
+  }
+  toast(`${ok} of ${files.length} uploaded`, 3000);
+  if (S.page === "library" || S.page === "comp") refresh();
 }
 function entryCard(e) {
   const th = (e.media.find((m) => m.id === e.thumb_media_id && m.thumb) || e.media.find((m) => m.thumb) || {}).thumb;
   return `<div class="ecard" data-e="${e.id}"><div class="th">${th ? `<img src="${th}" loading="lazy" alt="">` : `<div class="ini">${esc(ini(e.name))}</div>`}
-    <span class="cnt">${e.media.length} clip${e.media.length === 1 ? "" : "s"}</span></div>
-    <div class="bd"><b>${esc(e.name)}</b><span>${e.kind === "play" ? "Single play" + (e.parent_name ? " · " + esc(e.parent_name) : "") : "Person / subject"}${e.used_in ? ` · in ${e.used_in} comp.` : ""}</span></div></div>`;
+    <span class="cnt">${e.media.length} video${e.media.length === 1 ? "" : "s"}</span></div>
+    <div class="bd"><b>${esc(e.name)}</b><span>${e.kind === "play" && e.parent_name ? "Play · " + esc(e.parent_name) : "Competitor"}${e.used_in ? ` · in ${e.used_in} comp.` : ""}</span></div></div>`;
 }
 function clipHTML(m, opts = {}) {
   return `<div class="clip ${opts.on ? "on" : ""} ${opts.off ? "off" : ""}" data-m="${m.id}" title="${esc(m.name)}">
     <div class="th">${m.thumb ? `<img src="${m.thumb}" loading="lazy" alt="">` : `<span class="sub" style="font-size:11px">${m.kind === "image" ? "image" : "no preview yet"}</span>`}</div>
-    ${opts.badge ? `<span class="badge">${esc(opts.badge)}</span>` : ""}${m.playable === 0 ? `<span class="warn" title="This clip won't play in browsers">!</span>` : ""}
+    ${opts.badge ? `<span class="badge">${esc(opts.badge)}</span>` : ""}${m.playable === 0 ? `<span class="warn" title="This video won't play in browsers">!</span>` : ""}
     <div class="nm">${esc(m.description || m.name)}</div></div>`;
 }
 async function playInto(box, m) {
@@ -233,36 +403,46 @@ async function playInto(box, m) {
     const { url, via } = await MegaClip.load(m, `/v/${m.id}`);
     box.innerHTML = m.kind === "image" ? `<img src="${url}" style="max-width:100%;max-height:60vh;border-radius:12px">` :
       `<video src="${url}" controls autoplay muted loop playsinline style="max-width:100%;max-height:60vh;border-radius:12px;background:#000"></video>`;
-    box.insertAdjacentHTML("beforeend", `<div class="sub" style="margin-top:6px">Loaded from ${via === "mega" ? "Mega" : "this PC"}</div>`);
-  } catch (e) { box.innerHTML = `<div class="probs">This clip could not be loaded: ${esc(e.message)}</div>`; }
+    box.insertAdjacentHTML("beforeend", `<div class="sub" style="margin-top:6px">Playing from ${via === "mega" ? "Mega" : "this PC"}</div>`);
+  } catch (e) { box.innerHTML = `<div class="probs">This video could not be loaded: ${esc(e.message)}</div>`; }
+}
+async function deleteClip(m, after) {
+  const u = await api(`/api/media/${m.id}/usage`);
+  const lines = [];
+  if (u.live.length) lines.push(`It's used in live competition${u.live.length > 1 ? "s" : ""}: ${u.live.map((x) => x.name).join(", ")}. Participants will see another of that competitor's videos instead.`);
+  if (u.entries.length) lines.push(`It is removed from: ${u.entries.map((x) => x.name).join(", ")}.`);
+  lines.push(m.local ? "The copy saved on this PC is deleted." : "Your file on Mega is not touched.");
+  if (!(await confirmBox("Delete this video?", lines.join(" "), "Delete video", true))) return;
+  await guard(async () => { await api(`/api/media/${m.id}`, { method: "DELETE" }); toast("Video deleted"); after ? after() : refresh(); });
 }
 function clipModal(m) {
   const ents = S.entriesAll || [];
-  modal(`<h2>${esc(m.description || m.name)}</h2><div class="sub" style="margin-bottom:12px">${esc(m.name)} · ${m.size ? (m.size / 1e6).toFixed(1) + " MB" : ""}${m.duration ? " · " + m.duration + " s" : ""}</div>
+  modal(`<h2>${esc(m.description || m.name)}</h2><div class="sub" style="margin-bottom:12px">${esc(m.name)} · ${m.size ? (m.size / 1e6).toFixed(1) + " MB" : ""}${m.duration ? " · " + m.duration + " s" : ""} · ${m.local ? "saved on this PC" : "on Mega"}</div>
     <div id="pv" style="text-align:center"></div>
-    <div class="row" style="margin-top:16px"><button class="primary" id="asent">Make it its own entry</button>
-      <select id="toent" style="max-width:260px"><option value="">Add to an entry…</option>${ents.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select>
-      <span class="grow"></span><button class="ghost" onclick="closeModal()">Close</button></div>`);
+    <div class="row" style="margin-top:16px"><button class="primary" id="asent">Make it a competitor</button>
+      <select id="toent" style="max-width:260px"><option value="">Add to a competitor…</option>${ents.map((e) => `<option value="${e.id}">${esc(e.name)}</option>`).join("")}</select>
+      <span class="grow"></span><button class="danger" id="delclip">Delete video</button><button class="ghost" onclick="closeModal()">Close</button></div>`);
   playInto($("#pv"), m);
-  $("#asent").onclick = () => guard(async () => { const e = await api(`/api/media/${m.id}/as_entry`, { method: "POST", body: {} }); closeModal(); toast("Entry created"); library(); entryModal(e.id); });
-  $("#toent").onchange = () => guard(async () => { await api(`/api/entries/${$("#toent").value}/media`, { method: "POST", body: { media_ids: [m.id] } }); closeModal(); toast("Added"); library(); });
+  $("#asent").onclick = () => guard(async () => { const e = await api(`/api/media/${m.id}/as_entry`, { method: "POST", body: {} }); closeModal(); toast("Competitor created"); refresh(); entryModal(e.id); });
+  $("#toent").onchange = () => guard(async () => { await api(`/api/entries/${$("#toent").value}/media`, { method: "POST", body: { media_ids: [m.id] } }); closeModal(); toast("Added"); refresh(); });
+  $("#delclip").onclick = () => { closeModal(); deleteClip(m); };
 }
 async function entryModal(id) {
   const e = id ? (await api("/api/entries?inactive=1")).find((x) => x.id === id) : { name: "", description: "", kind: "subject", media: [], stats: {} };
   const loose = await api("/api/media?unassigned=1");
   const parents = (S.entriesAll || []).filter((x) => x.kind === "subject" && x.id !== id);
   const kv = Object.entries(e.stats || {});
-  modal(`<h2>${id ? "Edit entry" : "New entry"}</h2>
-    <div class="grid g2"><div><h3 style="margin-top:0">NAME</h3><input id="e-name" value="${esc(e.name)}" maxlength="80" placeholder="e.g. Luka Dončić"></div>
-      <div><h3 style="margin-top:0">TYPE</h3><select id="e-kind"><option value="subject">Person / subject (several clips)</option><option value="play">Single play (one specific clip)</option></select></div></div>
+  modal(`<h2>${id ? "Edit competitor" : "New competitor"}</h2>
+    <div class="grid g2"><div><h3 style="margin-top:0">NAME</h3><input id="e-name" value="${esc(e.name)}" maxlength="80" placeholder="e.g. Abbie"></div>
+      <div><h3 style="margin-top:0">TYPE</h3><select id="e-kind"><option value="subject">Person / subject (one or more videos)</option><option value="play">Single play (one specific video)</option></select></div></div>
     <div id="e-parent-row" class="${e.kind === "play" ? "" : "hidden"}"><h3>BELONGS TO (optional)</h3><select id="e-parent"><option value="">—</option>${parents.map((p) => `<option value="${p.id}" ${p.id === e.parent_entry_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>
     <h3>DESCRIPTION (optional, shown under the name)</h3><textarea id="e-desc" rows="2" maxlength="300">${esc(e.description)}</textarea>
     <h3>STATISTICS (optional · e.g. Points 28.4)</h3><div id="kv">${kv.map(([k, v]) => kvRow(k, v)).join("")}</div><button class="small ghost" id="kvadd">+ Add a statistic</button>
-    ${id ? `<h3>CLIPS (${e.media.length}) · click to preview · ★ = cover picture</h3>
-      <div class="clips" id="eclips">${e.media.map((m) => clipHTML(m, { badge: m.id === e.thumb_media_id ? "★ cover" : "" })).join("") || `<div class="sub">No clips. Text-only entries work too.</div>`}</div>
-      <div class="row" style="margin-top:10px"><select id="addclip" style="max-width:320px"><option value="">+ Add a clip from the library…</option>${loose.map((m) => `<option value="${m.id}">${esc(m.description || m.name)}</option>`).join("")}</select>
-      <button class="small ghost" id="upl">+ Add files from this PC</button><input type="file" id="efiles" multiple class="hidden" accept="video/mp4,video/quicktime,video/webm,image/*"></div>` : ""}
-    <div class="foot">${id ? `<button class="danger" id="e-del">${e.active ? "Hide from library" : "Show in library"}</button><span class="grow"></span>` : ""}
+    ${id ? `<h3>VIDEOS (${e.media.length}) · click to preview · ★ = cover picture</h3>
+      <div class="clips" id="eclips">${e.media.map((m) => clipHTML(m, { badge: m.id === e.thumb_media_id ? "★ cover" : "" })).join("") || `<div class="sub">No videos yet. Text-only competitors work too.</div>`}</div>
+      <div class="row" style="margin-top:10px"><button class="small" id="upl">+ Upload videos from this PC</button><input type="file" id="efiles" multiple class="hidden" accept="video/mp4,video/quicktime,video/webm,image/*">
+      <select id="addclip" style="max-width:300px"><option value="">+ Add a video from the library…</option>${loose.map((m) => `<option value="${m.id}">${esc(m.description || m.name)}</option>`).join("")}</select></div>` : ""}
+    <div class="foot">${id ? `<button class="danger" id="e-del">Delete competitor</button><button class="ghost" id="e-hide">${e.active ? "Hide" : "Show"}</button><span class="grow"></span>` : ""}
       <button class="ghost" onclick="closeModal()">Cancel</button><button class="primary" id="e-save">Save</button></div>`);
   $("#e-kind").value = e.kind;
   $("#e-kind").onchange = () => $("#e-parent-row").classList.toggle("hidden", $("#e-kind").value !== "play");
@@ -277,25 +457,30 @@ async function entryModal(id) {
   };
   $("#e-save").onclick = () => guard(async () => {
     const body = collect();
-    if (!body.name) return toast("Give the entry a name");
+    if (!body.name) return toast("Give the competitor a name");
     if (id) await api(`/api/entries/${id}`, { method: "PUT", body });
     else { const n = await api("/api/entries", { method: "POST", body }); await api(`/api/entries/${n.id}`, { method: "PUT", body: { stats: body.stats } }); }
-    closeModal(); toast("Saved"); if (S.page === "library") library(); else if (S.page === "comp") compEditor(S.comp.id);
+    closeModal(); toast("Saved"); refresh();
   });
   if (!id) return;
-  $("#e-del").onclick = () => guard(async () => { await api(`/api/entries/${id}`, { method: "PUT", body: { active: e.active ? 0 : 1 } }); closeModal(); library(); });
+  $("#e-hide").onclick = () => guard(async () => { await api(`/api/entries/${id}`, { method: "PUT", body: { active: e.active ? 0 : 1 } }); closeModal(); refresh(); });
+  $("#e-del").onclick = async () => {
+    if (!(await confirmBox(`Delete “${e.name}”?`, "Removed from the library and from any draft competitions. Their videos stay in “All videos” (delete those there if you want).", "Delete", true))) return;
+    guard(async () => { await api(`/api/entries/${id}`, { method: "DELETE" }); toast("Deleted"); refresh(); });
+  };
   $("#addclip").onchange = () => guard(async () => { await api(`/api/entries/${id}/media`, { method: "POST", body: { media_ids: [+$("#addclip").value] } }); entryModal(id); });
   $("#upl").onclick = () => $("#efiles").click();
-  $("#efiles").onchange = () => uploadFiles($("#efiles").files, id);
+  $("#efiles").onchange = () => { const fl = $("#efiles").files; closeModal(); uploadFiles(fl, { mode: "entry", entryId: id }); };
   $$("#eclips .clip").forEach((c) => (c.onclick = () => {
     const m = e.media.find((x) => x.id === +c.dataset.m);
     modal(`<h2>${esc(m.description || m.name)}</h2><div id="pv" style="text-align:center"></div>
-      <div class="row" style="margin-top:14px"><button class="ghost" id="cov">★ Use as cover picture</button><button class="ghost" id="own">Make it its own entry</button>
-      <button class="danger" id="rm">Remove from this entry</button><span class="grow"></span><button class="ghost" id="bk">Back</button></div>`);
+      <div class="row" style="margin-top:14px"><button class="ghost" id="cov">★ Use as cover picture</button><button class="ghost" id="own">Make it its own competitor</button>
+      <button class="ghost" id="rm">Remove from ${esc(e.name)}</button><button class="danger" id="delc">Delete video</button><span class="grow"></span><button class="ghost" id="bk">Back</button></div>`);
     playInto($("#pv"), m);
     $("#cov").onclick = () => guard(async () => { await api(`/api/entries/${id}`, { method: "PUT", body: { thumb_media_id: m.id } }); entryModal(id); });
     $("#own").onclick = () => guard(async () => { const n = await api(`/api/media/${m.id}/as_entry`, { method: "POST", body: {} }); toast(`“${n.name}” created`); entryModal(id); });
     $("#rm").onclick = () => guard(async () => { await api(`/api/entries/${id}/media/${m.id}`, { method: "DELETE" }); entryModal(id); });
+    $("#delc").onclick = () => deleteClip(m, () => entryModal(id));
     $("#bk").onclick = () => entryModal(id);
   }));
 }
@@ -323,7 +508,7 @@ async function compEditor(cid, keepTab) {
     <div class="row"><button class="ghost" id="pv">▶ Preview as participant</button>
       ${draft ? `<button class="primary" id="pub" ${c.problems.length ? "disabled title='Fix the items listed first'" : ""}>Publish</button>` :
         c.status === "published" ? `<button class="ghost" id="unpub">Back to draft</button><button class="ghost" id="close">Close voting</button>` : `<button class="ghost" id="reopen">Reopen</button>`}
-      <button class="ghost" id="dup" title="Make an editable copy">Duplicate</button>${draft ? `<button class="danger" id="del">Delete</button>` : ""}
+      <button class="ghost" id="dup" title="Make an editable copy">Duplicate</button><button class="danger" id="del">Delete</button>
       ${!draft ? `<button class="ghost" onclick="go('results/${c.id}')">Results</button>` : ""}</div></div>
     ${!draft ? `<div class="banner">This competition is ${c.status === "published" ? "live" : "closed"}, so its entries, clips and bracket are locked. You can still change the name and description. To change more: “Back to draft” (only before anyone votes) or “Duplicate”.</div>` : ""}
     <div class="tabs">${TABS.map(([k, l], i) => `<button data-t="${k}" class="${S.tab === k ? "on" : ""} ${tabOk[k] && S.tab !== k ? "ok" : ""}"><span class="k">${tabOk[k] && S.tab !== k ? "✓" : i + 1}</span>${l}</button>`).join("")}</div>
@@ -335,7 +520,7 @@ async function compEditor(cid, keepTab) {
   if ($("#close")) $("#close").onclick = async () => { if (await confirmBox("Close voting?", "Participants can still see their picks but can't change them. You can reopen later.", "Close voting")) guard(async () => { await api(`/api/competitions/${cid}/close`, { method: "POST" }); compEditor(cid); }); };
   if ($("#reopen")) $("#reopen").onclick = () => guard(async () => { await api(`/api/competitions/${cid}/reopen`, { method: "POST" }); compEditor(cid); });
   $("#dup").onclick = () => guard(async () => { const n = await api(`/api/competitions/${cid}/duplicate`, { method: "POST" }); toast("Copy created"); go(`comp/${n.id}`); });
-  if ($("#del")) $("#del").onclick = async () => { if (await confirmBox("Delete this draft?", "This cannot be undone. Your library is not affected.", "Delete", true)) guard(async () => { await api(`/api/competitions/${cid}`, { method: "DELETE" }); go("competitions"); }); };
+  $("#del").onclick = () => deleteComp(cid);
   ({ basics: tabBasics, entries: tabEntries, media: tabMedia, stats: tabStats, bracket: tabBracket, publish: tabPublish })[S.tab]();
 }
 const nextBtn = (t, label) => `<div class="row" style="margin-top:22px;justify-content:flex-end"><button class="primary" onclick="S.tab='${t}';compEditor(S.comp.id,true)">${label} →</button></div>`;
@@ -364,10 +549,11 @@ async function tabEntries() {
   const thumb = (e) => (e.media.find((m) => m.id === e.thumb_media_id && m.thumb) || e.media.find((m) => m.thumb) || {}).thumb;
   const item = (e, i, inside) => `<div class="li" draggable="${inside && draft}" data-e="${e.id}">${inside ? `<span class="seed">${i + 1}</span>` : ""}
     ${thumb(e) ? `<img src="${thumb(e)}" alt="">` : `<div class="ph">${esc(ini(e.name))}</div>`}
-    <div class="grow"><b>${esc(e.name)}</b><span>${e.media.length} clip${e.media.length === 1 ? "" : "s"}${e.kind === "play" ? " · single play" : ""}</span></div>
+    <div class="grow"><b>${esc(e.name)}</b><span>${e.media.length} video${e.media.length === 1 ? "" : "s"}${e.kind === "play" && e.parent_name ? " · play by " + esc(e.parent_name) : ""}</span></div>
     ${draft ? (inside ? `<button class="small ghost" data-rm="${e.id}">Remove</button>` : `<button class="small" data-add="${e.id}">Add</button>`) : ""}</div>`;
-  $("#tab").innerHTML = `<div class="two">
-    <div class="panel"><div class="row"><h2 class="grow">Library</h2>${draft ? `<button class="small ghost" id="addall">Add all</button><button class="small ghost" id="mk">+ New entry</button>` : ""}</div>
+  $("#tab").innerHTML = `${draft ? `<div class="panel addbar"><div class="grow"><b>Add videos for this competition</b><span class="sub" style="display:block;font-size:13px">Upload from your PC, paste a Mega folder, or pick from the library. New competitors go straight into this competition.</span></div>
+      <button class="primary" id="addvc">+ Add videos</button></div>` : ""}<div class="two">
+    <div class="panel"><div class="row"><h2 class="grow">Video library</h2>${draft ? `<button class="small ghost" id="addall">Add all</button><button class="small ghost" id="mk">+ New competitor</button>` : ""}</div>
       <input id="lq" placeholder="Search" style="margin:8px 0 10px"><div class="list" id="lib">${all.filter((e) => !inIds.includes(e.id)).map((e) => item(e, 0, false)).join("") || `<div class="sub">Everything is already in.</div>`}</div></div>
     <div class="panel"><div class="row"><h2 class="grow">In this competition (${c.entries.length})</h2>${draft && c.entries.length > 1 ? `<button class="small ghost" id="shuf">Shuffle order</button>` : ""}</div>
       <div class="note" style="margin:4px 0 10px">The order is the seeding: #1 is the top seed. Drag to reorder. With an odd number, top seeds get byes (they skip round 1).</div>
@@ -378,6 +564,7 @@ async function tabEntries() {
   $$("[data-rm]").forEach((b) => (b.onclick = () => setIds(inIds.filter((x) => x !== +b.dataset.rm))));
   if ($("#addall")) $("#addall").onclick = () => setIds([...inIds, ...all.filter((e) => !inIds.includes(e.id)).map((e) => e.id)]);
   if ($("#mk")) $("#mk").onclick = () => entryModal(null);
+  if ($("#addvc")) $("#addvc").onclick = () => addVideos({ cid: c.id });
   if ($("#shuf")) $("#shuf").onclick = () => guard(async () => { await api(`/api/competitions/${c.id}/bracket/build`, { method: "POST", body: { order: "shuffle" } }); compEditor(c.id, true); });
   $("#lq").oninput = () => { const q = $("#lq").value.toLowerCase(); $$("#lib .li").forEach((r) => r.classList.toggle("hidden", !r.textContent.toLowerCase().includes(q))); };
   let dragId = null;

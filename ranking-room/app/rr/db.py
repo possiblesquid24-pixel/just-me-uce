@@ -166,6 +166,14 @@ def backup(reason="auto", keep=14):
     if extra and os.path.isdir(extra):
         try:
             shutil.copy2(name, os.path.join(extra, os.path.basename(name)))
+            # videos and pictures added from this PC: copy the ones not copied yet
+            from .config import UPLOADS
+            dst_up = os.path.join(extra, "uploads")
+            os.makedirs(dst_up, exist_ok=True)
+            for fn in os.listdir(UPLOADS):
+                src_f = os.path.join(UPLOADS, fn)
+                if not fn.startswith(".") and os.path.isfile(src_f) and not os.path.exists(os.path.join(dst_up, fn)):
+                    shutil.copy2(src_f, os.path.join(dst_up, fn))
         except Exception as e:
             log.warning("backup copy failed: %s", e)
     return name

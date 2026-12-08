@@ -1,7 +1,8 @@
 """60 participants voting at the same time across 3 competitions of odd sizes and formats,
 plus security checks. Run against a running server (organizer 8770, participant 8771)."""
 import json, random, threading, time, urllib.request, urllib.error, uuid
-ORG, PART = "http://127.0.0.1:8770", "http://127.0.0.1:8771"
+import os
+ORG, PART = os.environ.get("ORG", "http://127.0.0.1:8770"), os.environ.get("PART", "http://127.0.0.1:8771")
 fails = []
 
 

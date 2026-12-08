@@ -211,9 +211,9 @@ function cardHTML(e, i, m, rankMode, editing) {
   const stats = (e.stats || []).map((s) => `<span><b>${esc(s.value)}</b>${esc(s.label)}</span>`).join("");
   const ini = (e.name || "?").split(/\s+/).map((w) => (/^\d+$/.test(w) ? w : w[0])).join("").slice(0, 3).toUpperCase();
   const land = e.media && e.media.w > e.media.h * 1.05;
-  return `<div class="card ${was ? "was" : ""} ${land ? "contain" : ""}" data-i="${i}">
+  return `<div class="card ${was ? "was" : ""} ${land ? "land" : ""}" data-i="${i}">
     <div class="media" id="md${i}">
-      ${e.media ? `${e.media.thumb ? `<img class="poster" src="${esc(e.media.thumb)}" alt="">` : ""}<div class="loading">${e.media.thumb ? "" : "Loading…"}</div>`
+      ${e.media ? `${e.media.thumb ? `<img class="bgblur" src="${esc(e.media.thumb)}" alt=""><img class="poster" src="${esc(e.media.thumb)}" alt="">` : ""}<div class="loading">${e.media.thumb ? "" : "Loading…"}</div>`
         : `<div class="textonly"><div class="ini">${esc(ini)}</div>${e.description ? `<p>${esc(e.description)}</p>` : ""}</div>`}
       ${e.media && e.media.kind === "video" ? `<div class="ctl"><button data-a="snd" aria-label="Sound">${icon("mute")}</button><button data-a="fs" aria-label="Full screen">${icon("full")}</button></div>` : ""}
       <div class="over"><div class="nm">${esc(e.name)}</div>${e.media && e.description ? `<div class="ds">${esc(e.description)}</div>` : ""}${stats ? `<div class="stats">${stats}</div>` : ""}</div>
@@ -231,6 +231,7 @@ function mountMedia(e, i) {
     const ld = box.querySelector(".loading"); if (ld) ld.remove();
     if (e.media.kind === "image") {
       const img = new Image(); img.className = "full"; img.alt = e.name; img.src = url; box.prepend(img);
+      if (!box.querySelector(".bgblur")) { const bg = new Image(); bg.className = "bgblur"; bg.alt = ""; bg.src = url; box.prepend(bg); }
       S.watched[i] = 1e9;
       return;
     }
@@ -243,6 +244,7 @@ function mountMedia(e, i) {
     v.addEventListener("timeupdate", () => { S.watched[i] = Math.max(S.watched[i] || 0, v.currentTime + (v._loops || 0) * (v.duration || 0)); });
     v.addEventListener("seeked", () => { if (v.currentTime < 0.3 && S.watched[i] > 0.5) v._loops = (v._loops || 0) + 1; });
     v.addEventListener("loadedmetadata", () => { v._dur = v.duration; });
+    if (!box.querySelector(".bgblur")) v.addEventListener("loadeddata", () => blurFrom(v, box), { once: true });
     const p = v.play();
     if (p && p.catch) p.catch(() => showBigPlay(box, v));
     v.onclick = () => (v.paused ? v.play() : v.pause());
@@ -257,6 +259,14 @@ function mountMedia(e, i) {
       ld.querySelector("a").onclick = (ev) => { ev.preventDefault(); ld.innerHTML = "Loading…"; mountMedia(e, i); }; }
     S.watched[i] = 1e9;   // never block a pick because a clip failed
   });
+}
+function blurFrom(v, box) {
+  // No preview picture yet: paint the first frame, small, as the blurred background.
+  try {
+    const c = document.createElement("canvas"); c.width = 48; c.height = 48; c.className = "bgblur";
+    c.getContext("2d").drawImage(v, 0, 0, 48, 48);
+    box.prepend(c);
+  } catch (e) {}
 }
 function showBigPlay(box, v) {
   const b = document.createElement("div"); b.className = "bigplay"; b.innerHTML = icon("play");

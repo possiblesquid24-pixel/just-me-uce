@@ -57,10 +57,10 @@ h3{font-size:11.5px;letter-spacing:.16em;color:var(--mute);margin:22px 0 10px;fo
 .pill{display:inline-block;font-size:10.5px;letter-spacing:.1em;font-weight:800;padding:4px 9px;border-radius:99px;background:var(--panel2);color:var(--mute)}
 .pill.draft{color:var(--warn);background:rgba(255,182,72,.12)}.pill.published,.pill.live,.pill.active,.pill.submitted{color:var(--ok);background:rgba(61,220,151,.12)}
 .pill.closed,.pill.revoked{color:var(--bad);background:rgba(255,93,108,.12)}.pill.invited,.pill.in_progress{color:var(--blue);background:rgba(122,162,255,.12)}
-.cards{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.cards{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(165px,1fr))}
 .ecard{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden;cursor:pointer;transition:.15s;position:relative}
 .ecard:hover{border-color:#3a3a4a;transform:translateY(-2px)}
-.ecard .th{aspect-ratio:4/5;background:linear-gradient(150deg,#22222e,#15151c);display:grid;place-items:center;position:relative;overflow:hidden}
+.ecard .th{aspect-ratio:1/1;background:linear-gradient(150deg,#22222e,#15151c);display:grid;place-items:center;position:relative;overflow:hidden}
 .ecard .th img{width:100%;height:100%;object-fit:cover}
 .ecard .th .ini{font-size:34px;font-weight:800;color:#4b4b5c}
 .ecard .th .cnt{position:absolute;bottom:8px;right:8px;background:rgba(0,0,0,.65);font-size:11.5px;padding:3px 8px;border-radius:8px}
@@ -133,3 +133,21 @@ tr:hover td{background:rgba(255,255,255,.015)}
 @keyframes sp{to{transform:rotate(360deg)}}
 ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#2a2a36;border-radius:10px}
 @media (max-width:900px){body{grid-template-columns:1fr}.side{position:static;height:auto;flex-direction:row;flex-wrap:wrap}nav{flex-direction:row;flex-wrap:wrap}.linkbox{margin:0}main{height:auto}.two,.g3,.g4{grid-template-columns:1fr 1fr}}
+
+/* 1.1: video library, uploads tray, delete buttons */
+.seg2{display:inline-flex;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:3px;gap:3px}
+.seg2 button{background:transparent;border:0;padding:8px 14px;border-radius:9px;color:var(--mute);font-weight:650;box-shadow:none}
+.seg2 button.on{background:var(--panel2);color:var(--text)}
+.addbar{display:flex;align-items:center;gap:14px;margin-bottom:14px;border-color:rgba(245,196,81,.35);background:linear-gradient(90deg,rgba(245,196,81,.08),transparent)}
+.ccard .xdel{opacity:0;transition:.15s;padding:4px 8px}
+.ccard:hover .xdel{opacity:.8}
+.ccard .xdel:hover{opacity:1;border-color:var(--bad)}
+#tray{position:fixed;right:18px;bottom:18px;width:340px;max-height:50vh;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,.55);z-index:90;padding:12px}
+#tray .th{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.trow{padding:8px 0;border-top:1px solid var(--line)}
+.trow .nm{font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trow .mini{margin:6px 0 4px}
+.trow .st{font-size:12px;color:var(--mute)}
+.trow.done .st{color:var(--ok)}.trow.done .mini i{background:var(--ok)}
+.trow.warn .st{color:var(--warn)}
+.trow.bad .st{color:var(--bad)}.trow.bad .mini i{background:var(--bad)}
