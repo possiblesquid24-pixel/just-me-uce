@@ -1,3 +1,35 @@
+# Test report — BCD Official Ranking Room 1.3
+
+## 1.3 — one link for everyone, choosing videos per competition, faster video start
+
+**Choosing a competitor's videos per competition (clicked through the real screens).**
+- Elizabeth A got 2 videos in competition A, which was then published.
+- In a new competition B her 2 earlier videos showed. 3 new videos were uploaded on her screen.
+- Only those 3 were used in B, and the old 2 moved to "other videos — not used in this competition".
+- Live competition A still used only her original 2; the new videos did not leak in.
+- "+ Use here" and "✓ Used here" toggled videos in and out. "Always the same one" only offered videos used here.
+- Voters saw the chosen video in B.
+
+**One link for everyone (several emulated phones).**
+- The home page showed today's link, and "Copy message + link" gave a ready-to-paste message containing it.
+- A voter typed a name, saw both live competitions, voted one through and submitted.
+- Reopening the link on the same phone went back to the same person, with the finished vote kept.
+- A second phone became a different person. Both appeared by name, labelled "group link".
+- With "Let new people join" off, a new phone was told the link is closed, while someone already in still got in.
+- "Make a new link" gave a new address; the old one said it had expired, and the new one worked.
+- Personal invitation links still worked alongside.
+
+**Video loading.** Videos uploaded from the PC are now streamed in pieces (HTTP 206), so long videos start right
+away. Mega videos show "Loading N%" and the next 3 matchups load in the background, one at a time.
+
+**Everything older rerun on 1.3 (all pass):** 1.2 flow (bracket from text, competitors one at a time), 1.0 full
+journey, 1.1 features, 60 voters + security, triple threats on phones, bracket engine (7 suites), bracket text
+reader (281 checks). No page errors.
+
+**Still not tested:** a real Mega folder link, real phones, a real Windows PC, the live Cloudflare link.
+
+---
+
 # Test report — BCD Official Ranking Room 1.2
 
 ## 1.2 — bracket from text, competitors one at a time, simpler screens

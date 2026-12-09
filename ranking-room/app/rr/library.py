@@ -1,6 +1,6 @@
 """Entry and media library: Mega folder sync, files added from the PC, thumbnails."""
 import os, time, hashlib, shutil, io
-from . import db, mega, config
+from . import db, mega, config, comp
 from .config import log
 
 
@@ -24,6 +24,7 @@ def sync_source(sid):
         return chain[-1] if chain else None
 
     entry_for_folder = {}
+    pending = {}
     for f in listing["files"]:
         if not f["kind"]:
             continue
@@ -59,7 +60,9 @@ def sync_source(sid):
                     eid = None if e["active"] == -1 else e["id"]      # deleted by the organizer: stays deleted
                 entry_for_folder[ef] = eid
             if entry_for_folder[ef]:
-                db.x("INSERT OR IGNORE INTO entry_media(entry_id,media_id,sort) VALUES(?,?,?)", (entry_for_folder[ef], mid, 0))
+                pending.setdefault(entry_for_folder[ef], []).append(mid)
+    for eid, mids in pending.items():
+        comp.link_media(eid, mids)
     gone = db.q("SELECT id, mega_handle FROM media WHERE source_id=? AND status='ok'", (sid,))
     missing = [g["id"] for g in gone if g["mega_handle"] not in seen]
     for m in missing:
@@ -120,7 +123,7 @@ def add_local_file(filename, data, entry_id=None):
                       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                    (sid, kind, "local:" + h, name, len(data), w, hh, thumb, path, 1, "ok", now, now))
     if entry_id:
-        db.x("INSERT OR IGNORE INTO entry_media(entry_id,media_id,sort) VALUES(?,?,?)", (entry_id, mid, 0))
+        comp.link_media(entry_id, [mid])
     return mid
 
 
@@ -149,7 +152,7 @@ def media_view(m):
                 mega=dict(h=m["mega_handle"], k=m["mega_key"], n=m["mega_folder"]) if m["mega_key"] else None)
 
 
-def add_local_path(filename, tmp_path, h, size, entry_id=None):
+def add_local_path(filename, tmp_path, h, size, entry_id=None, cid=None):
     """A file streamed from the PC to a temporary file: keep a permanent copy in data/uploads."""
     name = os.path.basename(filename or "file")
     kind = mega.kind_of(name)
@@ -160,7 +163,10 @@ def add_local_path(filename, tmp_path, h, size, entry_id=None):
         raise ValueError(f"{name}: this video type does not play in phone browsers. Use MP4.")
     if kind == "image":
         with open(tmp_path, "rb") as f:
-            return add_local_file(name, f.read(), entry_id)
+            mid = add_local_file(name, f.read(), None)
+        if entry_id:
+            comp.link_media(entry_id, [mid], cid)
+        return mid
     sid = local_source()
     ex = db.q1("SELECT id, status FROM media WHERE source_id=? AND mega_handle=?", (sid, "local:" + h))
     now = time.time()
@@ -176,7 +182,7 @@ def add_local_path(filename, tmp_path, h, size, entry_id=None):
         mid = db.x("""INSERT INTO media(source_id,kind,mega_handle,name,size_bytes,local_path,playable,status,created_at,updated_at)
                       VALUES(?,?,?,?,?,?,?,?,?,?)""", (sid, kind, "local:" + h, name, size, path, None, "ok", now, now))
     if entry_id:
-        db.x("INSERT OR IGNORE INTO entry_media(entry_id,media_id,sort) VALUES(?,?,?)", (entry_id, mid, 0))
+        comp.link_media(entry_id, [mid], cid)
     return mid
 
 

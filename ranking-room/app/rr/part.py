@@ -1,6 +1,6 @@
 """Participant site: the only thing reachable through the public link. Every request carries the person's own
 invitation code and can only read or change that person's data."""
-import os, re, time, threading, collections
+import os, re, time, threading, collections, secrets
 from fastapi import FastAPI, HTTPException, Request, Body
 from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -70,6 +70,8 @@ async def security_headers(request, call_next):
     r.headers["Referrer-Policy"] = "no-referrer"
     r.headers["X-Frame-Options"] = "DENY"
     r.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if request.url.path.startswith("/api/"):
+        r.headers["Cache-Control"] = "no-store"          # never let a phone remember an old answer (e.g. "link closed")
     return r
 
 
@@ -144,12 +146,9 @@ def _comp_thumb(c):
     return None
 
 
-@app.post("/api/i/{token}/register")
-def register(token: str, request: Request, body: dict = Body(...)):
-    p = participant(request, token)
-    limit("reg:" + client_ip(request), 20, 600)
+def _clean_registration(body, season_id):
+    """(name, telegram) from the welcome form, or a plain-language error."""
     if body.get("website"):                     # hidden field: only bots fill it
-        db.event("bot_honeypot", p["id"])
         raise HTTPException(400, "Could not register")
     name = re.sub(r"\s+", " ", str(body.get("name") or "")).strip()[:60]
     tg = str(body.get("telegram") or "").strip()[:40]
@@ -163,13 +162,82 @@ def register(token: str, request: Request, body: dict = Body(...)):
         raise HTTPException(400, "Please enter your name.")
     if not tg:
         raise HTTPException(400, "Enter your Telegram username, or tick 'I don't have Telegram'.")
-    s = db.q1("SELECT age_gate FROM seasons WHERE id=?", (p["season_id"],)) or {}
+    s = db.q1("SELECT age_gate FROM seasons WHERE id=?", (season_id,)) or {}
     if s.get("age_gate") and not body.get("age_ok"):
         raise HTTPException(400, "Please confirm you are 18 or older.")
+    return name, tg
+
+
+@app.post("/api/i/{token}/register")
+def register(token: str, request: Request, body: dict = Body(...)):
+    p = participant(request, token)
+    limit("reg:" + client_ip(request), 20, 600)
+    if body.get("website"):
+        db.event("bot_honeypot", p["id"])
+    name, tg = _clean_registration(body, p["season_id"])
     db.x("UPDATE participants SET name=?, telegram=?, status='active', registered_at=COALESCE(registered_at,?), age_ok_at=? WHERE id=?",
          (name, tg, time.time(), time.time() if body.get("age_ok") else None, p["id"]))
     db.event("registered", p["id"])
     return me(token, request)
+
+
+# ---------------------------------------------------------------- the group link: one link for everyone
+def group_code():
+    c = db.setting("group_code")
+    if not c:
+        c = secrets.token_urlsafe(6).replace("-", "x").replace("_", "y")
+        db.set_setting("group_code", c)
+    return c
+
+
+def _group_ok(request, code):
+    ip = client_ip(request)
+    with _lock:
+        bad = _bad[ip]
+        while bad and bad[0] < time.time() - 600:
+            bad.popleft()
+        if len(bad) >= 25:
+            raise HTTPException(429, "Too many wrong links from this connection. Try again in 10 minutes.")
+    if not code or code != group_code():
+        with _lock:
+            _bad[ip].append(time.time())
+        raise HTTPException(404, "This link has expired. Ask the organizer for today's link.")
+    if db.setting("group_open", "1") != "1":
+        raise HTTPException(410, "The organizer has closed this link to new people. If you already joined, open the link on the phone you used before.")
+
+
+@app.get("/join/{code}")
+def join_page(code: str):
+    return FileResponse(os.path.join(P_STATIC, "index.html"), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/join/{code}")
+def join_info(code: str, request: Request):
+    _group_ok(request, code)
+    s = db.active_season()
+    return no_store(dict(ok=True, age_gate=bool(s.get("age_gate")),
+                         live=db.q1("SELECT COUNT(*) n FROM competitions WHERE season_id=? AND status='published'", (s["id"],))["n"]))
+
+
+@app.post("/api/join/{code}")
+def join(code: str, request: Request, body: dict = Body(...)):
+    """Someone opened the group link and typed their name: they get their own private place (saved on their phone)."""
+    _group_ok(request, code)
+    ip = client_ip(request)
+    limit("join:" + ip, 30, 600)
+    limit("join:all", 400, 600)
+    s = db.active_season()
+    if db.q1("SELECT COUNT(*) n FROM participants WHERE season_id=?", (s["id"],))["n"] >= 5000:
+        raise HTTPException(429, "This room is full. Ask the organizer.")
+    if body.get("website"):
+        db.event("bot_honeypot", None, ip=ip)
+    name, tg = _clean_registration(body, s["id"])
+    tok = secrets.token_urlsafe(16)
+    now = time.time()
+    pid = db.x("""INSERT INTO participants(season_id,label,name,telegram,token,status,created_at,registered_at,age_ok_at)
+                  VALUES(?,?,?,?,?,'active',?,?,?)""", (s["id"], "group link", name, tg, tok, now, now, now if body.get("age_ok") else None))
+    db.event("joined_group", pid)
+    return no_store(dict(token=tok))
 
 
 def _entry_public(c, eid, cache):
@@ -202,7 +270,7 @@ def state(p, c, run, focus=None):
     order = [m["id"] for _, _, m in B.matches(b)]
     open_ids = [m for m in order if st[m]["state"] == "open"]
     cur = focus if focus in st and st[focus]["state"] in ("open", "decided") else (open_ids[0] if open_ids else None)
-    upcoming = [m for m in open_ids if m != cur][:2]
+    upcoming = [m for m in open_ids if m != cur][:3]
     cache = {}
 
     def mview(mid):

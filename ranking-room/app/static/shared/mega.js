@@ -1,5 +1,8 @@
 // Plays Mega clips in this browser: fetch the encrypted file from Mega, decrypt it with WebCrypto (AES-CTR),
 // hand the <video> a local blob URL. If anything fails, fall back to the organizer's PC (`fallbackSrc`).
+// Clips stored on the organizer's PC are not downloaded first: the <video> streams them (starts in a second or two).
+// Mega clips must be downloaded whole before they can be decrypted, so they report progress, and clips for the next
+// matchups are fetched one at a time in the background ("prefetch") without slowing down the one on screen.
 "use strict";
 (function () {
   const API = "https://g.api.mega.co.nz/cs";
@@ -7,6 +10,9 @@
   const order = [];                 // for memory clean-up (keep the most recent clips)
   const KEEP = 24;
   const stats = { mega_ok: 0, mega_fail: 0, fallback_ok: 0, fallback_fail: 0 };
+  const prog = new Map();            // media id -> 0..1 while downloading
+  const waiting = new Map();         // media id -> start function, for prefetches not started yet
+  let chain = Promise.resolve();     // prefetches run one after another
 
   function b64(s) {
     s = s.replace(/-/g, "+").replace(/_/g, "/").replace(/,/g, "");
@@ -40,12 +46,28 @@
       }
     }
   }
-  async function fromMega(m, type) {
+  async function fromMega(m, type, id) {
     const p = { a: "g", g: 1, ssl: 2 };
     p[m.n ? "n" : "p"] = m.h;
     const res = await api(p, m.n);
     if (!res.g) throw new Error("no download address");
-    const enc = await (await fetch(res.g)).arrayBuffer();
+    const r = await fetch(res.g);
+    if (!r.ok) throw new Error("Mega download " + r.status);
+    const total = +r.headers.get("content-length") || res.s || 0;
+    let enc;
+    if (r.body && r.body.getReader && total) {
+      const buf = new Uint8Array(total), rd = r.body.getReader();
+      let got = 0;
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        if (got + value.length > buf.length) throw new Error("size mismatch");
+        buf.set(value, got); got += value.length;
+        prog.set(id, got / total);
+      }
+      enc = buf.buffer.slice(0, got);
+    } else enc = await r.arrayBuffer();
+    prog.set(id, 1);
     const { aes, ctr } = keyParts(b64(m.k));
     const key = await crypto.subtle.importKey("raw", aes, "AES-CTR", false, ["decrypt"]);
     const dec = await crypto.subtle.decrypt({ name: "AES-CTR", counter: ctr, length: 64 }, key, enc);
@@ -55,29 +77,40 @@
     if (media.kind === "image") return "image/jpeg";
     return "video/mp4";
   }
-  function load(media, fallbackSrc) {
+  function load(media, fallbackSrc, opt = {}) {
     if (!media) return Promise.reject(new Error("no media"));
     const id = media.id;
-    if (cache.has(id)) return cache.get(id);
-    const pr = (async () => {
-      if (media.mega && window.crypto && crypto.subtle && !window.__RR_FORCE_FALLBACK) {
-        try {
-          const url = await fromMega(media.mega, typeFor(media));
-          stats.mega_ok++;
-          return { url, via: "mega" };
-        } catch (e) {
-          stats.mega_fail++;
-          console.warn("Mega load failed, using the organizer's PC", e);
-        }
+    if (!media.mega || !(window.crypto && crypto.subtle) || window.__RR_FORCE_FALLBACK) {
+      // on the organizer's PC: stream it, nothing to download first
+      if (!fallbackSrc) return Promise.reject(new Error("clip unavailable"));
+      return Promise.resolve({ url: fallbackSrc, via: "pc", stream: true });
+    }
+    if (cache.has(id)) {
+      if (!opt.prefetch && waiting.has(id)) waiting.get(id)();      // needed now: don't wait in the queue
+      return cache.get(id);
+    }
+    const run = async () => {
+      try {
+        const url = await fromMega(media.mega, typeFor(media), id);
+        stats.mega_ok++;
+        return { url, via: "mega" };
+      } catch (e) {
+        stats.mega_fail++;
+        console.warn("Mega load failed, using the organizer's PC", e);
       }
       if (!fallbackSrc) throw new Error("clip unavailable");
-      // fetch fully so a broken fallback is detected before playback starts
-      const r = await fetch(fallbackSrc);
-      if (!r.ok) { stats.fallback_fail++; throw new Error("clip unavailable (" + r.status + ")"); }
-      const blob = await r.blob();
       stats.fallback_ok++;
-      return { url: URL.createObjectURL(blob), via: "pc" };
-    })();
+      return { url: fallbackSrc, via: "pc", stream: true };
+    };
+    let pr;
+    if (opt.prefetch) {
+      pr = new Promise((resolve, reject) => {
+        let started = false;
+        const start = () => { if (started) return; started = true; waiting.delete(id); run().then(resolve, reject); };
+        waiting.set(id, start);
+        chain = chain.then(() => { start(); return pr.catch(() => {}); });
+      });
+    } else pr = run();
     cache.set(id, pr);
     order.push(id);
     pr.catch(() => cache.delete(id));
@@ -89,5 +122,6 @@
     return pr;
   }
   function takeStats() { const s = { ...stats }; for (const k in stats) stats[k] = 0; return s; }
-  window.MegaClip = { load, takeStats, stats };
+  const progress = (id) => prog.get(id);
+  window.MegaClip = { load, takeStats, stats, progress };
 })();

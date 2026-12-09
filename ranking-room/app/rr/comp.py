@@ -84,6 +84,30 @@ def publish(cid):
 
 
 # ---------------------------------------------------------------- media selection
+def link_media(entry_id, media_ids, cid=None):
+    """Give an entry more videos WITHOUT changing what other competitions use.
+    Competitions that used "all her videos" are pinned to the videos she had before, so new videos never leak into
+    a competition they weren't meant for. In competition `cid` (where the organizer is adding them) only the new videos
+    are used, plus any she was already picked to use there."""
+    media_ids = [int(m) for m in media_ids if m]
+    if not media_ids:
+        return
+    prior = [r["media_id"] for r in db.q("""SELECT em.media_id FROM entry_media em JOIN media m ON m.id=em.media_id
+                                            WHERE em.entry_id=? AND m.status!='deleted'""", (entry_id,))]
+    new = [m for m in media_ids if m not in prior]
+    for row in db.q("SELECT competition_id, allowed_media FROM competition_entries WHERE entry_id=?", (entry_id,)):
+        al = db.j(row["allowed_media"], None) or None
+        if cid and row["competition_id"] == cid:
+            al = (al or []) + [m for m in media_ids if m not in (al or [])]
+        elif al is None and prior and new:
+            al = list(prior)
+        else:
+            continue
+        db.x("UPDATE competition_entries SET allowed_media=? WHERE competition_id=? AND entry_id=?", (db.dumps(al), row["competition_id"], entry_id))
+    for m in new:
+        db.x("INSERT OR IGNORE INTO entry_media(entry_id,media_id,sort) VALUES(?,?,?)", (entry_id, m, 0))
+
+
 def entry_media(entry_id):
     return db.q("""SELECT m.* FROM entry_media em JOIN media m ON m.id=em.media_id
                    WHERE em.entry_id=? AND m.status='ok' ORDER BY em.sort, m.name""", (entry_id,))

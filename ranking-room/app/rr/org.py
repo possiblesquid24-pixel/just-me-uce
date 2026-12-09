@@ -55,7 +55,7 @@ def status():
                                    (s["id"], time.time() - 300))["n"])
     today = time.strftime("%Y-%m-%d")
     ctr = {r["key"]: r["value"] for r in db.q("SELECT key, SUM(value) value FROM stats_counters GROUP BY key")}
-    return dict(version=config.VERSION, season=s, tunnel=dict(tunnel.STATE), public_base=tunnel.public_base(),
+    return dict(version=config.VERSION, season=s, tunnel=dict(tunnel.STATE), public_base=tunnel.public_base(), group=group_view(),
                 part_port=PART_PORT["port"], counts=counts, media_stats=ctr,
                 last_backup=(db.backups() or [None])[0])
 
@@ -116,6 +116,17 @@ def add_source(body: dict = Body(...)):
 @app.post("/api/sources/{sid}/sync")
 def sync(sid: int):
     return library.sync_source(sid)
+
+
+@app.post("/api/sources/sync_all")
+def sync_all():
+    out = dict(files=0, new_media=0, sources=0)
+    for src in db.q("SELECT id FROM sources WHERE kind='mega'"):
+        r = library.sync_source(src["id"])
+        out["files"] += r.get("files", 0)
+        out["new_media"] += r.get("new_media", 0)
+        out["sources"] += 1
+    return out
 
 
 @app.delete("/api/sources/{sid}")
@@ -195,8 +206,7 @@ def edit_entry(eid: int, body: dict = Body(...)):
 
 @app.post("/api/entries/{eid}/media")
 def attach(eid: int, body: dict = Body(...)):
-    for mid in body.get("media_ids") or []:
-        db.x("INSERT OR IGNORE INTO entry_media(entry_id,media_id) VALUES(?,?)", (eid, mid))
+    comp.link_media(eid, body.get("media_ids") or [], int(body.get("cid") or 0) or None)
     return entry_view(db.q1("SELECT * FROM entries WHERE id=?", (eid,)))
 
 
@@ -274,7 +284,7 @@ async def upload(files: list[UploadFile] = File(...), entry_id: int = Form(0)):
 
 
 @app.post("/api/upload_one")
-async def upload_one(request: Request, name: str, entry_id: int = 0):
+async def upload_one(request: Request, name: str, entry_id: int = 0, cid: int = 0):
     """One file, streamed straight to disk (no size limit, no memory spike). The browser shows the progress."""
     tmp = os.path.join(config.UPLOADS, f".part-{secrets.token_hex(6)}")
     h = hashlib.sha1()
@@ -287,7 +297,7 @@ async def upload_one(request: Request, name: str, entry_id: int = 0):
                 size += len(chunk)
         if not size:
             raise HTTPException(400, f"{name}: the file is empty")
-        mid = library.add_local_path(name, tmp, h.hexdigest()[:16], size, entry_id or None)
+        mid = library.add_local_path(name, tmp, h.hexdigest()[:16], size, entry_id or None, cid or None)
         return dict(media_id=mid, size=size)
     except ValueError as e:
         raise HTTPException(400, str(e))
@@ -696,6 +706,34 @@ def preview(cid: int):
 
 
 # ---------------------------------------------------------------- participants & invitations
+# ---------------------------------------------------------------- the group link (one link for everyone)
+def group_view():
+    from .part import group_code
+    base = tunnel.public_base()
+    url = f"{base}/join/{group_code()}" if base else None
+    tpl = db.setting("group_template") or ("🏆 The BCD Official Ranking Room is open!\n"
+                                          "Vote here: {link}\n"
+                                          "Type your name, then pick your favourites. This link works today only, so vote soon!")
+    return dict(url=url, open=db.setting("group_open", "1") == "1", message=tpl.replace("{link}", url or "(public link not ready yet)"),
+                joined=db.q1("SELECT COUNT(*) n FROM participants WHERE label='group link' AND season_id=?", (db.active_season()["id"],))["n"])
+
+
+@app.get("/api/group")
+def get_group():
+    return group_view()
+
+
+@app.post("/api/group")
+def set_group(body: dict = Body(...)):
+    if "open" in body:
+        db.set_setting("group_open", "1" if body["open"] else "0")
+    if body.get("rotate"):
+        db.set_setting("group_code", "")
+    if "template" in body:
+        db.set_setting("group_template", (body["template"] or "")[:600])
+    return group_view()
+
+
 def invite_url(p):
     base = tunnel.public_base()
     return f"{base}/i/{p['token']}" if base else None

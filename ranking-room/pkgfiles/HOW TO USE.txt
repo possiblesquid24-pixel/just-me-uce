@@ -1,4 +1,4 @@
-BCD OFFICIAL RANKING ROOM  ·  version 1.2
+BCD OFFICIAL RANKING ROOM  ·  version 1.3
 ===========================================
 
 Costs nothing. No account, no card, nothing to install.
@@ -100,9 +100,16 @@ STEP 2 · THE BRACKET
 
 STEP 3 · COMPETITORS, ONE AT A TIME
    Press "Start with the first one". A screen opens for each competitor:
-     - Drop their videos in (one or many) or "choose files". You see each upload's
-       progress, then "Saved ✓ — plays fine". Or pick a video already in your
-       library from the list.
+     - "VIDEOS FOR THIS COMPETITION" shows only the videos used here.
+       Drop new videos in (one or many) or "choose files". You see each upload's
+       progress, then "Saved ✓ — plays fine". New videos you add here are used
+       in THIS competition only.
+     - If the competitor already has videos from other competitions, they are
+       listed underneath under "other videos — not used in this competition".
+       Click "+ Use here" on any you want. Click "✓ Used here" to stop using one.
+       "Use all" uses every video they have. Or pick one from the library list.
+     - Adding videos never changes a competition that's already live: it keeps
+       the videos it was published with.
      - With 2 or more videos, choose: "A random one" (picked once per matchup,
        then it stays the same) or "Always the same one" (click the video you want;
        it gets a ★).
@@ -128,6 +135,24 @@ STEP 3 · COMPETITORS, ONE AT A TIME
    Their videos are attached by name. Videos stay on Mega (phones play them
    straight from Mega; nothing is stored on your PC). If you add videos to Mega
    later: Video library → "Refresh from Mega".
+
+   ONE BIG MEGA FOLDER FOR THE YEAR works too, e.g. "2026" with one subfolder per
+   competitor (named exactly like them). Link it once in Video library. Each
+   competitor's videos land on their card, and in each competition you choose
+   which of them to use (see "+ Use here" above). Videos you already uploaded
+   from your PC stay as they are: you don't need to redo them.
+
+   PC OR MEGA, WHICH IS FASTER FOR VOTERS?
+     - Uploaded from your PC: videos start playing in a second or two, however
+       long they are (they stream, like YouTube). They use your PC's storage and
+       your home internet while people watch.
+     - On Mega: phones must download the whole video before it plays (Mega
+       scrambles its files, and they can only be unscrambled once complete).
+       Short clips are quick; long ones take a while. Voters see "Loading 45%",
+       and the next 3 matchups load in the background while they vote.
+       Saves your PC's storage and internet.
+     - Rule of thumb: PC for anything over about 30 seconds, Mega for short
+       clips or to save space. You can mix both.
 
 STEP 4 · PUBLISH
    "Open preview" shows exactly what a voter sees (test picks are never
@@ -156,11 +181,27 @@ red "!", re-export it as MP4.
 
 
 -------------------------------------------------
-5. INVITE PEOPLE (their own private links)
+5. INVITE PEOPLE
 -------------------------------------------------
+ONE LINK FOR EVERYONE (easiest)
+The Competitions page and "Invite people" both show "Today's link for everyone".
+   - "Copy message + link" copies a ready-made message. Post it anywhere (group
+     chat, story, DM). It's the same link for everybody.
+   - People open it, type their name, and see every live competition.
+   - Each phone keeps its own progress: they can close it and come back on the
+     same phone and browser to carry on.
+   - The link works until you close the black window. Next time you start the
+     app you get a new link: post the new one. Votes already sent in are kept.
+   - Untick "Let new people join" to stop newcomers (people already in can
+     finish). "Make a new link" kills the current one straight away.
+   - Everyone who joins appears in the list, labelled "group link".
+   Note: switching phones or browsers counts as a new person, so tell people to
+   finish on the phone they started on.
+
+PERSONAL LINKS (one per person, if you prefer)
 1. Wait until the bottom-left of the dashboard says "Public link is ON"
    (5–20 seconds after starting).
-2. "Invite people" in the menu, then "+ Add people".
+2. "Invite people" in the menu, then "+ Personal links".
    - Paste names, one per line, e.g.   Abbie, @abbie_tg
    - Or type a number to make that many blank links. People enter their own
      name and Telegram (or tick "I don't have Telegram").
@@ -211,6 +252,8 @@ Sheets. "Copy summary" gives you a text summary you can post.
   Public link, and choose "Alternative (http2)".
 - A participant says "can't connect": is the black window still open? Did the
   address change (yellow notice)? Send them their updated link.
+- A participant's clip is slow: Mega videos must fully download first (they see
+  "Loading N%"). For long videos, upload them from your PC instead.
 - A participant's clip won't load: they tap "Try again". If Mega is busy, the app
   automatically sends the clip from your PC instead.
 - Logs for troubleshooting: Settings, "Open logs folder".
@@ -229,9 +272,13 @@ HONEST LIMITS OF THE FREE SETUP
   time. The limit counts per viewer, not against your account, so with clips
   around 2 MB normal voting is far below it. If someone does hit it, their clips
   come from your PC instead (slower, but it works).
-- Videos are played as they are and are not converted. Phones download a
-  whole video before playing it (no streaming), so keep videos short (under
-  about 50 MB) for a quick start. Unusual formats may not play on some phones.
+- Videos are played as they are and are not converted or shrunk. Videos from
+  your PC stream (they start quickly, but long ones use your home upload
+  speed, so many people watching at once can make them buffer). Mega videos
+  download fully before playing, so long Mega videos take a while to start.
+  Unusual formats may not play on some phones.
+- The everyone-link changes every time you start the app, and each phone is
+  one person (a different phone or browser starts over).
 - Tested in Chrome/Edge and with iPhone and Android phone simulation. Not yet
   tested on a real iPhone, a real Android phone or a real Windows PC. Please do
   one test run with a friend before your first real competition.

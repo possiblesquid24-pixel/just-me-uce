@@ -181,3 +181,6 @@ input{font-family:inherit}
 }
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 .card .over{z-index:2}.card .loading{z-index:1}.card .textonly{z-index:1}
+.card .loading.pct{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-weight:800;font-size:15px}
+.card .loading.pct i{display:block;width:0;max-width:60%;height:6px;border-radius:6px;background:linear-gradient(90deg,var(--gold),#ff9f43);transition:width .25s;align-self:center;min-width:6px}
+.card .loading.buf{background:none}

@@ -1,6 +1,7 @@
 "use strict";
 // BCD Official Ranking Room — participant app. Mobile-first, no framework.
 const TOKEN = (location.pathname.split("/i/")[1] || "").split("/")[0];
+const JOIN = (location.pathname.match(/^\/join\/([A-Za-z0-9_-]+)/) || [])[1];
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -62,11 +63,13 @@ function fatal(msg) {
 
 // ------------------------------------------------------------------ boot & routing
 async function boot() {
+  if (JOIN) return joinFlow();
   if (!TOKEN) return fatal("Open your personal invitation link to take part.");
   try {
     await flushPending();
     S.me = await api("/me");
   } catch (e) { return fatal(e.message); }
+  if (!S.me.preview) { try { localStorage.setItem("rr_mine", TOKEN); } catch (e) {} }
   if (!S.me.registered) return welcome();
   route();
 }
@@ -79,7 +82,31 @@ function route() {
 function go(hash) { if (location.hash === "#" + hash) route(); else location.hash = hash; }
 
 // ------------------------------------------------------------------ welcome
-function welcome() {
+// The group link: one link for everyone. Already joined on this phone? Go straight back to your own place.
+async function joinFlow() {
+  let mine = null;
+  try { mine = localStorage.getItem("rr_mine"); } catch (e) {}
+  if (mine) {
+    const r = await fetch(`/api/i/${mine}/me`).catch(() => null);
+    if (r && r.ok) return location.replace(`/i/${mine}`);
+  }
+  let info;
+  try {
+    const r = await fetch(`/api/join/${JOIN}`);
+    info = await r.json();
+    if (!r.ok) return fatal(info.detail || "This link isn't working.");
+  } catch (e) { return fatal("No connection. Check your internet and try again."); }
+  S.me = { name: "", telegram: "", age_gate: info.age_gate };
+  welcome(async (body) => {
+    const r = await fetch(`/api/join/${JOIN}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.detail || "Could not join, try again.");
+    try { localStorage.setItem("rr_mine", d.token); } catch (e) {}
+    location.replace(`/i/${d.token}`);
+  });
+}
+
+function welcome(submit) {
   const me = S.me;
   $("#app").innerHTML = `<div class="screen">
     <div class="brand"><div class="mark">${icon("trophy")}</div><div class="kicker">YOU'RE INVITED</div>
@@ -102,8 +129,9 @@ function welcome() {
     $("#err").textContent = "";
     $("#go").disabled = true;
     try {
-      S.me = await api("/register", { method: "POST", body: { name: $("#nm").value, telegram: tg.value, no_telegram: notg.checked,
-        age_ok: $("#age") ? $("#age").checked : true, website: $("#website").value } }, { retry: false });
+      const body = { name: $("#nm").value, telegram: tg.value, no_telegram: notg.checked, age_ok: $("#age") ? $("#age").checked : true, website: $("#website").value };
+      if (submit) return await submit(body);
+      S.me = await api("/register", { method: "POST", body }, { retry: false });
       route();
     } catch (er) { $("#err").textContent = er.message || "No connection, try again."; $("#go").disabled = false; }
   };
@@ -226,9 +254,17 @@ function mountMedia(e, i) {
   const box = $("#md" + i);
   if (!e.media) return;
   const fallback = `${e.media.src}?t=${encodeURIComponent(TOKEN)}`;
-  MegaClip.load(e.media, fallback).then(({ url }) => {
+  const tick = setInterval(() => {
+    const f = MegaClip.progress(e.media.id), ld = box.querySelector(".loading");
+    if (!box.isConnected) return clearInterval(tick);
+    if (ld && f != null && f < 1) { ld.classList.add("pct"); ld.innerHTML = `<span>Loading ${Math.round(f * 100)}%</span><i style="width:${Math.round(f * 100)}%"></i>`; }
+  }, 250);
+  MegaClip.load(e.media, fallback).then(({ url, stream }) => {
+    clearInterval(tick);
     if (!box.isConnected) return;
-    const ld = box.querySelector(".loading"); if (ld) ld.remove();
+    const ld = box.querySelector(".loading");
+    if (ld && !stream) ld.remove();
+    if (ld && stream) { ld.classList.remove("pct"); ld.textContent = ""; }
     if (e.media.kind === "image") {
       const img = new Image(); img.className = "full"; img.alt = e.name; img.src = url; box.prepend(img);
       if (!box.querySelector(".bgblur")) { const bg = new Image(); bg.className = "bgblur"; bg.alt = ""; bg.src = url; box.prepend(bg); }
@@ -240,6 +276,9 @@ function mountMedia(e, i) {
     v.setAttribute("playsinline", ""); v.setAttribute("webkit-playsinline", ""); v.setAttribute("muted", "");
     v.src = url;
     box.prepend(v);
+    const clearLd = () => { const l = box.querySelector(".loading"); if (l) l.remove(); };
+    v.addEventListener("playing", clearLd); v.addEventListener("loadeddata", clearLd);
+    v.addEventListener("waiting", () => { if (!box.querySelector(".loading")) box.insertAdjacentHTML("afterbegin", `<div class="loading buf"></div>`); });
     const poster = box.querySelector(".poster"); v.addEventListener("playing", () => poster && poster.remove(), { once: true });
     v.addEventListener("timeupdate", () => { S.watched[i] = Math.max(S.watched[i] || 0, v.currentTime + (v._loops || 0) * (v.duration || 0)); });
     v.addEventListener("seeked", () => { if (v.currentTime < 0.3 && S.watched[i] > 0.5) v._loops = (v._loops || 0) + 1; });
@@ -253,6 +292,7 @@ function mountMedia(e, i) {
     ctl.querySelector('[data-a="snd"]').onclick = (ev) => { ev.stopPropagation(); toggleSound(v, ctl); };
     ctl.querySelector('[data-a="fs"]').onclick = (ev) => { ev.stopPropagation(); fullscreen(v); };
   }).catch(() => {
+    clearInterval(tick);
     if (!box.isConnected) return;
     const ld = box.querySelector(".loading");
     if (ld) { ld.style.animation = "none"; ld.innerHTML = `<span>Couldn't load this clip.<br><a href="#" style="color:var(--gold)">Try again</a></span>`;
@@ -285,7 +325,7 @@ function fullscreen(v) {
   else if (v.webkitRequestFullscreen) v.webkitRequestFullscreen();
 }
 function prefetch(list) {
-  (list || []).forEach((m) => m.entrants.forEach((e) => e.media && MegaClip.load(e.media, `${e.media.src}?t=${encodeURIComponent(TOKEN)}`).catch(() => {})));
+  (list || []).forEach((m) => m.entrants.forEach((e) => e.media && MegaClip.load(e.media, `${e.media.src}?t=${encodeURIComponent(TOKEN)}`, { prefetch: true }).catch(() => {})));
 }
 function gateWatch(req) {
   const btns = document.querySelectorAll(".pickbtn");

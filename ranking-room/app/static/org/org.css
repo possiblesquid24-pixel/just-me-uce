@@ -182,3 +182,12 @@ details.autoopts summary{cursor:pointer;color:var(--mute);font-size:13px;font-we
 @media (max-width:560px){main{padding:18px 14px 50px}.two,.g2,.g3,.g4{grid-template-columns:1fr}.head h1{font-size:22px}.mbox{padding:18px 16px}.mbox .foot{flex-wrap:wrap}}
 .ainotes{margin:6px 0 0;padding-left:18px;color:var(--warn)}
 @media (max-width:900px){.linkbox{padding:8px 10px}.linkbox .note,.linkbox code,.linkbox .row{display:none}.linkbox .st{margin:0}.logo span{display:none}}
+.groupcard{display:flex;gap:20px;align-items:center;background:linear-gradient(135deg,#21190a,#13131a 60%);border:1px solid #3d3014;border-radius:18px;padding:20px 22px;margin-bottom:18px}
+.groupcard h2{margin:0 0 6px}.groupcard code{display:block;color:var(--gold);font-size:15px;word-break:break-all}
+.groupcard .col{display:flex;flex-direction:column;gap:8px;min-width:210px}.groupcard.off{opacity:.75;border-color:var(--line)}
+@media (max-width:700px){.groupcard{flex-direction:column;align-items:stretch}}
+.pclip .usebtn{position:absolute;left:6px;bottom:30px;z-index:2;background:rgba(0,0,0,.7);border:1px solid var(--line);padding:3px 8px;font-size:11.5px}
+.pclip .usebtn.on{background:rgba(20,90,60,.9);border-color:rgba(61,220,151,.5);color:#d6ffe9}
+.pclip.unused .clip{opacity:.55}.pclip.unused .usebtn{background:var(--gold);color:#1b1300;border:0}
+details.others{margin-top:14px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+details.others summary{cursor:pointer;color:var(--mute);font-size:13px}
