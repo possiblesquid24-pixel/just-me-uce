@@ -2,7 +2,7 @@
 import os, sys, logging, logging.handlers
 
 APP_NAME = "BCD Official Ranking Room"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 IS_WIN = sys.platform.startswith("win")
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROOT = os.environ.get("RR_ROOT") or os.path.dirname(APP_DIR)

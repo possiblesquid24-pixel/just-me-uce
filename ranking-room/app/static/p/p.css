@@ -111,6 +111,7 @@ input{font-family:inherit}
 .card .stats{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
 .card .stats span{font-size:11px;background:rgba(255,255,255,.12);backdrop-filter:blur(6px);border-radius:8px;padding:3px 7px}
 .card .stats b{color:var(--gold);margin-right:3px}
+.card .stats .note{background:rgba(255,200,60,.22);color:#ffe9a8;font-weight:700}
 .card .ctl{position:absolute;top:8px;right:8px;display:flex;flex-direction:column;gap:6px;z-index:3}
 .card .ctl button{width:36px;height:36px;border-radius:12px;background:rgba(0,0,0,.45);backdrop-filter:blur(8px);display:grid;place-items:center}
 .card .ctl svg{width:18px;height:18px}

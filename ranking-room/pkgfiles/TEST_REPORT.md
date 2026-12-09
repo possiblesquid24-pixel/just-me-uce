@@ -1,3 +1,44 @@
+# Test report — BCD Official Ranking Room 1.2
+
+## 1.2 — bracket from text, competitors one at a time, simpler screens
+
+**The whole new flow, clicked through the real screens (30 checks, all pass).**
+Name a competition → paste the owner's exact play-in bracket (23 people, 5 rounds, with a STATS line) → build →
+go through competitors one at a time (upload 2 videos for Kate Saylor with progress, choose "always the same one",
+add a stat; pick a library video for Ditria Rose and rename her; Back; give BK 3 videos, random) → publish →
+a participant on an emulated iPhone plays all 22 matchups. They see "PLAY-IN ROUND · P1" in the header and the stats
+"2x Thiccest runner-up" and "15x thiccest champ" on the right cards, then submit with BK as champion. Also tested:
+a typo in the bracket is explained ("there is no match called M3"), a plain list of 7 names builds a triple-threat
+bracket, BK is reused with her videos, renaming a competitor updates the bracket text, the old "Entries & seeding"
+screen still works, organizer pages fit a phone screen, no script errors.
+
+**Bracket text reader (281 checks, all pass).** The owner's example parses exactly: 23 names, Play-in → Round of 16 →
+Quarterfinals → Semifinals → Final, Raisa placed straight into the Round of 16 against W(P1). 20 random full play-throughs
+each give a champion in exactly 22 picks. Every automatic bracket from 2 to 29 people in all 4 formats converts to
+text and back without changes. Triple threats, BYE, "2nd(M1)" for top-2 rounds and AI-style markdown are all read
+correctly. Mistakes give line-numbered explanations.
+
+**AI helper with the real model.** qwen2.5:3b (the same model file Ollama uses) was run through an Ollama-compatible
+stand-in, because Ollama's own download site is blocked from this test machine.
+- Results on 4 descriptions: 3 came back valid in 27–38 seconds on 4 CPU cores. They covered 8 people in 1 v 1, the
+  spoken-style play-in, and the owner-style play-in with a title and a stat.
+- The triple-threat description came back broken. The app showed what was wrong and did not build anything.
+- Earlier, before the safety checks were added, the model put the stat on the wrong person and copied a title from its
+  instructions. The app now catches both: it moves the stat to the person the description names and removes titles
+  that aren't in the description.
+- When the model invents the semifinal pairings, the app flags them.
+- The model's output is never built until the organizer presses Build.
+
+**Older suites rerun on 1.2 (all pass):** 1.0 full journey, 1.1 features, 60 voters + security, triple
+threats on phones, bracket engine (7 suites).
+
+**Upgrading from 1.1 keeps everything.** 1.1 data with 60 voters across 3 competitions was opened by 1.2:
+- competitions, results and invite links were identical;
+- the database gained one column, and nothing was removed;
+- old automatic brackets can be viewed and edited as text.
+
+---
+
 # Test report — BCD Official Ranking Room 1.1
 
 All automated tests pass. Run on Linux with Chromium, using phone emulation (iPhone SE, iPhone 13, Pixel 7).

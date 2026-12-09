@@ -21,7 +21,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   await o.goto(ORG);
   await o.waitForSelector("#herostate");
   await o.screenshot({ path: `${OUT}/o1_home.png` });
-  ok(await o.locator(".step").count() === 4, "home shows 4-step checklist");
+  ok(await o.locator(".welcome li").count() === 4, "home shows the 4 steps for a first competition");
 
   // library: upload clips
   await o.click('#nav a[data-p="library"]');
@@ -78,11 +78,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(nEntries >= 6, `library has ${nEntries} entries`);
 
   // competition
-  await o.click('#nav a[data-p="competitions"]');
+  await o.click('#nav a[data-p="home"]');
   await o.click("#newc");
   await o.fill("#nc-name", "Best Play of 2026");
-  await o.fill("#nc-desc", "Pick the best play, head to head.");
   await o.click("#nc-go");
+  await o.waitForSelector("#btxt");
+  await o.click('.tabs [data-t="basics"]');
+  await o.fill("#b-desc", "Pick the best play, head to head.");
+  await o.press("#b-desc", "Tab");
+  await sleep(400);
+  await o.click('.tabs [data-t="entries"]');
   await o.waitForSelector("#addall");
   await o.click("#addall");
   await o.waitForFunction(() => document.querySelectorAll("#inl .li").length >= 6);
@@ -95,7 +100,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok((await o.locator("#inl .li b").first().textContent()) === "Marcus Reed", "drag to reorder seeding");
   await o.screenshot({ path: `${OUT}/o4_entries.png` });
   // clips tab: limit Marcus to one clip
-  await o.click('.tabs button[data-t="media"]');
+  await o.click('.tabs [data-t="media"]');
   await o.waitForSelector('input[name="mm"]');
   const mclips = o.locator(".panel", { hasText: "Marcus Reed" }).locator(".clip");
   await mclips.nth(1).click();
@@ -103,16 +108,16 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok(true, "clip pool limited for an entry");
   await o.screenshot({ path: `${OUT}/o5_clips.png`, fullPage: true });
   // stats tab
-  await o.click('.tabs button[data-t="stats"]');
+  await o.click('.tabs [data-t="stats"]');
   await o.click("#ss");
   await o.click('button[data-lib="PPG"]');
   await o.waitForSelector('input[data-k="PPG"]');
   ok(await o.inputValue('input[data-e][data-k="PPG"] >> nth=0') === "28.4", "library stat value shows in competition");
   // bracket tab
-  await o.click('.tabs button[data-t="bracket"]');
+  await o.click('.tabs [data-t="bracket"]');
   await o.waitForSelector(".bracket");
-  ok(await o.locator(".okbox").count() === 1, "bracket valid");
-  const byeText = await o.locator("#tab .note").first().textContent();
+  ok(await o.locator("#tab .probs").count() === 0, "bracket valid");
+  const byeText = await o.locator("#bsum").textContent();
   ok(/bye/.test(byeText), "bye summary shown: " + byeText.trim().slice(0, 90));
   // swap two entries by clicking
   const s = o.locator(".slot[data-s]:not(.from):not(.bye)");
@@ -122,7 +127,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   ok((await o.locator(".slot[data-s]:not(.from):not(.bye)").nth(0).textContent()) === a1, "click-two-slots swap works");
   await o.screenshot({ path: `${OUT}/o6_bracket.png`, fullPage: true });
   // preview window
-  await o.click('.tabs button[data-t="publish"]');
+  await o.click('.tabs [data-t="publish"]');
   const [pv] = await Promise.all([o.waitForEvent("popup"), o.click("#pv2")]);
   await pv.waitForSelector(".comp, #reg, .arena", { timeout: 15000 });
   ok(true, "preview opens the participant screen");

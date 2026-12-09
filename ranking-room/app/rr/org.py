@@ -3,7 +3,7 @@ import hashlib, os, re, secrets, time, csv, io, json
 from fastapi import FastAPI, HTTPException, Request, Body, UploadFile, File, Form
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from . import db, comp, bracket as B, library, mega, tunnel, config
+from . import db, comp, bracket as B, library, mega, tunnel, config, textbracket as TB, ai
 from .config import log
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -166,6 +166,16 @@ def create_entry(body: dict = Body(...)):
 
 @app.put("/api/entries/{eid}")
 def edit_entry(eid: int, body: dict = Body(...)):
+    if (body.get("name") or "").strip():
+        old = db.q1("SELECT name FROM entries WHERE id=?", (eid,))
+        new = body["name"].strip()[:80]
+        body["name"] = new
+        if old and old["name"] != new:
+            # keep brackets written as text in step with the new name
+            pat = re.compile(r"(?<![\w])" + re.escape(old["name"]) + r"(?![\w])", re.I)
+            for c in db.q("""SELECT c.id, c.bracket_text FROM competitions c JOIN competition_entries ce ON ce.competition_id=c.id
+                             WHERE ce.entry_id=? AND c.bracket_text IS NOT NULL""", (eid,)):
+                db.x("UPDATE competitions SET bracket_text=? WHERE id=?", (pat.sub(lambda _m: new, c["bracket_text"]), c["id"]))
     for k in ("name", "description", "kind", "parent_entry_id", "thumb_media_id", "active"):
         if k in body:
             db.x(f"UPDATE entries SET {k}=?, updated_at=? WHERE id=?", (body[k], time.time(), eid))
@@ -356,6 +366,7 @@ def comp_view(cid):
         ev["fixed_media_id"] = e["fixed_media_id"]
         ev["allowed_media"] = db.j(e["allowed_media"])
         ev["comp_stats"] = {r["key"]: r["value"] for r in db.q("SELECT key,value FROM entry_stats WHERE entry_id=? AND competition_id=?", (e["id"], cid))}
+        ev["notes"] = ev["comp_stats"].pop("__notes", "")
         ents.append(ev)
     c["entries"] = ents
     c["problems"] = comp.problems(cid)
@@ -455,6 +466,7 @@ def build_bracket(cid: int, body: dict = Body(default={})):
     elif isinstance(order, list):
         comp.set_entries(cid, [int(i) for i in order])
     fm = body.get("formats")
+    db.x("UPDATE competitions SET bracket_text=NULL WHERE id=?", (cid,))
     comp.rebuild_bracket(cid, style=body.get("style"), formats=[tuple(x) for x in fm] if fm else None)
     return comp_view(cid)
 
@@ -463,7 +475,129 @@ def build_bracket(cid: int, body: dict = Body(default={})):
 def put_bracket(cid: int, body: dict = Body(...)):
     _editable(cid)
     comp.save_bracket(cid, body["bracket"])
+    db.x("UPDATE competitions SET bracket_text=NULL WHERE id=?", (cid,))
     return comp_view(cid)
+
+
+# ---------------------------------------------------------------- bracket from text (and optional local AI)
+@app.get("/api/bracket_text/template")
+def bracket_template():
+    return dict(template=TB.TEMPLATE, example=TB.EXAMPLE_PLAYIN)
+
+
+def _find_entry(name):
+    return db.q1("SELECT id FROM entries WHERE active=1 AND name=? COLLATE NOCASE ORDER BY kind='subject' DESC, id LIMIT 1", (name.strip(),))
+
+
+def _names_from_list(text):
+    out, seen = [], set()
+    for line in (text or "").splitlines():
+        for part in re.split(r"[,;\t]", line):
+            n = re.sub(r"^\s*(?:\d+[.)]|[-*•#]+)\s*", "", part).strip()
+            if n and n.upper() not in seen and not re.match(r"^(title|name)\s*:", n, re.I):
+                seen.add(n.upper())
+                out.append(n)
+    return out
+
+
+def _set_notes(cid, eid, lines):
+    text = "\n".join(l.strip() for l in lines if l and l.strip())[:600]
+    if text:
+        db.x("INSERT OR REPLACE INTO entry_stats(entry_id,competition_id,key,value) VALUES(?,?,'__notes',?)", (eid, cid, text))
+    else:
+        db.x("DELETE FROM entry_stats WHERE entry_id=? AND competition_id=? AND key='__notes'", (eid, cid))
+
+
+@app.get("/api/competitions/{cid}/bracket/text")
+def get_bracket_text(cid: int):
+    c = comp.get(cid)
+    if not c:
+        raise HTTPException(404)
+    if c.get("bracket_text"):
+        return dict(text=c["bracket_text"], made="text")
+    if c["bracket"]:
+        names = {e["id"]: e["name"] for e in db.q("SELECT id,name FROM entries")}
+        return dict(text=TB.to_text(c["bracket"], lambda i: names.get(i, f"#{i}")), made="auto")
+    return dict(text="", made=None)
+
+
+@app.post("/api/competitions/{cid}/bracket/text")
+def bracket_from_text(cid: int, body: dict = Body(...)):
+    """{text, style?, check?}. A bracket written out (with "vs") is built exactly as written. A plain list of names
+    is built automatically in the chosen style. check=true only reports what would happen."""
+    text = body.get("text") or ""
+    check = bool(body.get("check"))
+    if not check:
+        _editable(cid)
+    if TB.looks_like_bracket(text):
+        try:
+            parsed = TB.parse(text)
+        except TB.BracketTextError as e:
+            if check:
+                return dict(ok=False, problems=e.problems)
+            raise HTTPException(422, "Fix the bracket first: " + " · ".join(e.problems[:4]))
+        names, kind = parsed["names"], "text"
+    else:
+        names, kind, parsed = _names_from_list(text), "list", None
+        if len(names) < 2:
+            msg = "Write at least 2 names (one per line), or a bracket like  M1: Name vs Name"
+            if check:
+                return dict(ok=False, problems=[msg])
+            raise HTTPException(422, msg)
+    existing = {n: _find_entry(n) for n in names}
+    summary = dict(ok=True, kind=kind, names=names, new=[n for n in names if not existing[n]],
+                   existing=[n for n in names if existing[n]], title=parsed["title"] if parsed else None,
+                   rounds=[dict(name=r["name"], matches=len(r["matches"]), size=r["size"]) for r in parsed["rounds"]] if parsed else None)
+    if check:
+        return summary
+    now = time.time()
+    ids = {}
+    for n in names:
+        ids[TB._key(n)] = existing[n]["id"] if existing[n] else db.x(
+            "INSERT INTO entries(kind,name,description,active,created_at,updated_at) VALUES('subject',?,'',1,?,?)", (n.strip()[:80], now, now))
+    comp.set_entries(cid, [ids[TB._key(n)] for n in names])
+    if parsed:
+        b = TB.to_bracket(parsed, lambda n: ids[TB._key(n)])
+        db.x("UPDATE competitions SET bracket=?, bracket_style='custom', bracket_text=?, updated_at=? WHERE id=?", (db.dumps(b), text, now, cid))
+        if parsed["title"]:
+            db.x("UPDATE competitions SET name=? WHERE id=?", (parsed["title"][:80], cid))
+        for who, lines in parsed["stats"].items():
+            _set_notes(cid, ids[TB._key(who)], lines)
+    else:
+        db.x("UPDATE competitions SET bracket_text=NULL WHERE id=?", (cid,))
+        comp.rebuild_bracket(cid, style=body.get("style") if body.get("style") in ("h2h", "triple", "triple_first", "rank2") else "h2h")
+    db.event("bracket_from_text", None, competition=cid, how=kind, n=len(names))
+    out = comp_view(cid)
+    out["summary"] = summary
+    return out
+
+
+@app.get("/api/ai/status")
+def ai_status(start: int = 0):
+    return ai.status(force=bool(start), start=bool(start))
+
+
+@app.post("/api/ai/bracket")
+def ai_bracket(body: dict = Body(...)):
+    desc = (body.get("text") or "").strip()
+    if len(desc) < 5:
+        raise HTTPException(400, "Describe the bracket first.")
+    try:
+        return ai.to_bracket_text(desc)
+    except RuntimeError as e:
+        raise HTTPException(503, str(e))
+    except Exception as e:
+        log.warning("AI bracket failed: %s", e)
+        raise HTTPException(503, "The AI didn't answer in time. Try a shorter description, or type the bracket in the format shown.")
+
+
+@app.put("/api/competitions/{cid}/entry/{eid}/notes")
+def comp_entry_notes(cid: int, eid: int, body: dict = Body(...)):
+    """Free-text lines shown under the competitor's name in this competition, e.g. "15x Thiccest champ"."""
+    if not db.q1("SELECT 1 FROM competition_entries WHERE competition_id=? AND entry_id=?", (cid, eid)):
+        raise HTTPException(404, "Not in this competition")
+    _set_notes(cid, eid, (body.get("notes") or "").splitlines())
+    return dict(ok=True)
 
 
 @app.put("/api/competitions/{cid}/match_media")
@@ -516,6 +650,7 @@ def duplicate(cid: int):
                (db.active_season()["id"], c["name"] + " (copy)", c["description"], "draft", c["media_mode"], c["random_scope"],
                 c["show_stats"], db.dumps(c["stat_keys"]), db.dumps(c["bracket"]) if c["bracket"] else None, c["bracket_style"],
                 c["require_watch_s"], c["allow_edit_after_submit"], now, now))
+    db.x("UPDATE competitions SET bracket_text=? WHERE id=?", (c.get("bracket_text"), nid))
     for r in db.q("SELECT * FROM competition_entries WHERE competition_id=?", (cid,)):
         db.x("INSERT INTO competition_entries(competition_id,entry_id,seed_no,fixed_media_id,allowed_media) VALUES(?,?,?,?,?)",
              (nid, r["entry_id"], r["seed_no"], r["fixed_media_id"], r["allowed_media"]))

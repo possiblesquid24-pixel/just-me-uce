@@ -31,6 +31,8 @@ def set_entries(cid, entry_ids):
 
 def rebuild_bracket(cid, style=None, formats=None):
     c = get(cid)
+    if (style or c["bracket_style"]) == "custom":
+        return c["bracket"]                  # made from text or by hand: never rebuilt behind the organizer's back
     ids = [e["id"] for e in entries(cid)]
     style = style or c["bracket_style"] or "h2h"
     if len(ids) < 2:

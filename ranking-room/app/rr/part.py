@@ -183,12 +183,14 @@ def _entry_public(c, eid, cache):
         for k in c["stat_keys"]:
             if k.get("shown", True) and vals.get(k["key"]) not in (None, ""):
                 stats.append(dict(label=k.get("label") or k["key"], value=vals[k["key"]]))
+    n = db.q1("SELECT value FROM entry_stats WHERE entry_id=? AND competition_id=? AND key='__notes'", (eid, c["id"]))
+    notes = [l.strip() for l in (n["value"] if n else "").splitlines() if l.strip()][:4]
     thumb = None
     tm = db.q1("""SELECT m.id FROM media m WHERE m.thumb IS NOT NULL AND m.id IN
                   (SELECT COALESCE(?, 0) UNION SELECT media_id FROM entry_media WHERE entry_id=?) LIMIT 1""", (e.get("thumb_media_id"), eid))
     if tm:
         thumb = f"/t/{tm['id']}.jpg"
-    cache[eid] = dict(id=eid, name=e["name"], description=e.get("description") or "", stats=stats, thumb=thumb)
+    cache[eid] = dict(id=eid, name=e["name"], description=e.get("description") or "", stats=stats, notes=notes, thumb=thumb)
     return cache[eid]
 
 
@@ -211,7 +213,7 @@ def state(p, c, run, focus=None):
             ent = dict(_entry_public(c, e, cache))
             ent["media"] = comp.media_public(comp.choose_media(c, mid, e, p["id"]))
             ents.append(ent)
-        return dict(id=mid, round=rd["name"], round_idx=r, size=len(m["slots"]), advance=rd["advance"], rule=rd["rule"],
+        return dict(id=mid, label=m.get("label"), round=rd["name"], round_idx=r, size=len(m["slots"]), advance=rd["advance"], rule=rd["rule"],
                     entrants=ents, picked=s["ranking"] if s["state"] == "decided" else [])
     done, total = B.progress(b, picks)
     rounds = []

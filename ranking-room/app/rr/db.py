@@ -47,6 +47,10 @@ CREATE TABLE events(id INTEGER PRIMARY KEY, at REAL, kind TEXT, participant_id I
 CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE stats_counters(day TEXT, key TEXT, value INTEGER DEFAULT 0, PRIMARY KEY(day, key));
 """,
+    # 1.2: the bracket as text (when made from text), so it can be edited again
+    """
+ALTER TABLE competitions ADD COLUMN bracket_text TEXT;
+""",
 ]
 
 

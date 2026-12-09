@@ -46,6 +46,12 @@ def sync_source(sid):
             if ef not in entry_for_folder:
                 e = db.q1("SELECT id, active FROM entries WHERE source_id=? AND source_folder=?", (sid, ef))
                 if not e:
+                    # a competitor with this name already exists (e.g. typed into a bracket): give it these videos
+                    e = db.q1("""SELECT id, active FROM entries WHERE active=1 AND source_folder IS NULL AND kind='subject'
+                                 AND name=? COLLATE NOCASE ORDER BY id LIMIT 1""", (folders[ef]["name"].strip(),))
+                    if e:
+                        db.x("UPDATE entries SET source_id=?, source_folder=?, updated_at=? WHERE id=?", (sid, ef, now, e["id"]))
+                if not e:
                     eid = db.x("INSERT INTO entries(kind,name,description,source_id,source_folder,active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
                                ("subject", folders[ef]["name"], "", sid, ef, 1, now, now))
                     new_entries += 1

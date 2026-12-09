@@ -174,7 +174,7 @@ function matchup() {
   $("#app").innerHTML = `<div class="play">
     <div class="ph">
       <button class="icon" id="home" aria-label="My competitions">${icon("back")}</button>
-      <div class="t"><b>${esc(st.competition.name)}</b><span>${esc(m.round.toUpperCase())}${editing ? " · CHANGING A PICK" : ""}</span></div>
+      <div class="t"><b>${esc(st.competition.name)}</b><span>${esc(m.round.toUpperCase())}${m.label && !/^R\d+M\d+$/.test(m.label) ? " · " + esc(m.label) : ""}${editing ? " · CHANGING A PICK" : ""}</span></div>
       <button class="icon" id="brk" aria-label="My bracket">${icon("list")}</button>
     </div>
     <div class="prog"><span>${st.done + 1 > st.total ? st.total : st.done + (editing ? 0 : 1)} / ${st.total}</span><div class="bar"><i style="width:${pct}%"></i></div><span>${pct}%</span></div>
@@ -208,7 +208,7 @@ function matchup() {
 
 function cardHTML(e, i, m, rankMode, editing) {
   const was = editing && m.picked.includes(e.id);
-  const stats = (e.stats || []).map((s) => `<span><b>${esc(s.value)}</b>${esc(s.label)}</span>`).join("");
+  const stats = (e.notes || []).map((n) => `<span class="note">${esc(n)}</span>`).join("") + (e.stats || []).map((s) => `<span><b>${esc(s.value)}</b>${esc(s.label)}</span>`).join("");
   const ini = (e.name || "?").split(/\s+/).map((w) => (/^\d+$/.test(w) ? w : w[0])).join("").slice(0, 3).toUpperCase();
   const land = e.media && e.media.w > e.media.h * 1.05;
   return `<div class="card ${was ? "was" : ""} ${land ? "land" : ""}" data-i="${i}">

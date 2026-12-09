@@ -1,4 +1,4 @@
-BCD OFFICIAL RANKING ROOM  ·  version 1.1
+BCD OFFICIAL RANKING ROOM  ·  version 1.2
 ===========================================
 
 Costs nothing. No account, no card, nothing to install.
@@ -37,73 +37,122 @@ your public link.
 
 
 -------------------------------------------------
-3. ADD YOUR VIDEOS (two ways, mix them freely)
+3. MAKE A COMPETITION (4 steps)
 -------------------------------------------------
-Everything happens inside the dashboard: "Video library" in the menu, or the
-"+ Add videos" button inside a competition (Entries step).
+Click "+ New competition".
 
-A) FROM YOUR PC
-   Drag videos in (or "choose files"). A progress bar appears in the corner and
-   each video shows "Saved ✓ — plays fine" once it is checked. The app keeps
-   its own copy in its data\uploads folder, so you can delete the original
-   from your PC afterwards. Big files are fine.
-   Choose what the videos are:
-     - Each video is a different competitor (named after the file; rename any time)
-     - All of them belong to one competitor
-     - Just add them to the library
+STEP 1 · NAME IT
+   Type the name, press Next. (Description and options are on the "Name" tab
+   if you want them later.)
 
-B) FROM MEGA (videos stay on Mega, phones play them straight from Mega,
-   nothing is stored on your PC)
-   Make one folder per competition with one subfolder per competitor:
+STEP 2 · THE BRACKET
+   Paste or type your bracket in the big box. Write it the way you already do:
 
-   Prettiest               <- share THIS folder's link
-     ├─ Abbie              <- one subfolder per competitor
-     │    └─ video.mp4
-     ├─ Jess
-     │    ├─ clip1.mp4
-     │    └─ clip2.mp4
-     └─ Maya
-          └─ video.mp4
+     TITLE: Thiccest 2026                (optional: renames the competition)
 
-   In Mega: right-click the folder → Share → copy the link (keep the part after #).
-   In the app: "+ Add videos" → "From a Mega folder" → paste → Add folder.
-   Each subfolder becomes a competitor (added to the competition if you did it
-   from inside one). Added or removed videos in Mega? Click "Refresh from Mega".
-   Note: if you delete a video from Mega, it's gone from the app too.
+     PLAY-IN ROUND
+     P1: Kate Saylor vs Ditria Rose  -> ?
+     P2: Holly vs Phoebe             -> ?
 
-DELETING
-   - A video: click it → "Delete video". Or "Select" in Video library to delete
-     several at once. Copies saved on your PC are deleted; Mega files are not touched.
+     ROUND OF 16
+     M1: Raisa  vs W(P1)  -> ?
+     M2: Izzy   vs W(P2)  -> ?
+     ...
+     QUARTERFINALS
+     QF1: W(M1) vs W(M2) -> ?
+     ...
+     FINAL: W(SF1) vs W(SF2) -> ?
+
+     CHAMPION: ?
+
+     STATS                               (optional)
+     BK: 15x thiccest champ
+
+   The rules:
+     - A line on its own (PLAY-IN ROUND, QUARTERFINALS…) starts a round.
+     - "M1: Name vs Name" is a match. "A vs B vs C" is a triple threat.
+     - W(M1) means "the winner of M1". BYE means an empty spot.
+     - Everything after "->" is ignored, so "-> ?" is fine.
+     - Spell each name the same way every time. A name that's already in your
+       Video library is reused, with its videos.
+   Under the box it checks as you type: a green tick, or a plain explanation of
+   what to fix and on which line (e.g. "there is no match called M9").
+   Press "Build bracket". "Template" and "Play-in example" fill the box with a
+   starting point.
+
+   Don't need anything special? Just type the names, one per line, choose a
+   format (1 v 1, triple threats…), and press Build bracket.
+
+   Afterwards you can still click two competitors in the bracket picture to swap
+   them, or open "Change the bracket" to edit the text and build again.
+
+   OPTIONAL: DESCRIBE IT TO AI
+   If Ollama is installed on this PC, type a description in the right-hand box,
+   e.g. "Play-in: Kate vs Ditria and Holly vs Phoebe. The winners face Raisa and
+   Izzy in the semis, then the final. BK is a 15x champ", and press
+   "Write it for me". After about 30–60 seconds the AI's bracket appears in the
+   big box. Nothing is built until you check it and press Build bracket.
+   Be aware: the small model (qwen2.5:3b) gets simple brackets right most of the
+   time, but it can pair later rounds differently or mix things up, especially
+   with triple threats. The app catches broken brackets and points out what it
+   wasn't sure about, but always read it over. Typing the format above is the
+   reliable way. Everything stays on your PC; nothing is sent online.
+
+STEP 3 · COMPETITORS, ONE AT A TIME
+   Press "Start with the first one". A screen opens for each competitor:
+     - Drop their videos in (one or many) or "choose files". You see each upload's
+       progress, then "Saved ✓ — plays fine". Or pick a video already in your
+       library from the list.
+     - With 2 or more videos, choose: "A random one" (picked once per matchup,
+       then it stays the same) or "Always the same one" (click the video you want;
+       it gets a ★).
+     - STATS: one per line, e.g. "15x Thiccest champ". They appear under the
+       name on voters' screens, for this competition.
+     - Fix the name if needed, then "Save & next →". "← Back" goes back.
+   The ✕ on a video removes it from that competitor (it stays in your library).
+   A competitor with no videos shows as a name card. That's allowed.
+   Uploading from your PC keeps a copy in the app's data\uploads folder, so you
+   can delete the original from your PC afterwards.
+
+   USING MEGA INSTEAD: on the Competitors step, open "Got a Mega folder…", paste
+   the folder link and press "Match videos from Mega". Name each subfolder exactly
+   like the competitor:
+
+     Thiccest              <- share THIS folder's link
+       ├─ BK               <- subfolder name = competitor's name
+       │    ├─ clip1.mp4
+       │    └─ clip2.mp4
+       └─ Raisa
+            └─ video.mp4
+
+   Their videos are attached by name. Videos stay on Mega (phones play them
+   straight from Mega; nothing is stored on your PC). If you add videos to Mega
+   later: Video library → "Refresh from Mega".
+
+STEP 4 · PUBLISH
+   "Open preview" shows exactly what a voter sees (test picks are never
+   counted). Then "Publish now".
+
+MORE OPTIONS (small links on the right of the steps): "Entries & seeding" (add
+from the library, drag to set seeds), "Clip rules" (per-matchup clips, which
+clips can be picked) and "Stat table" (number stats like "28.4 PPG").
+
+
+-------------------------------------------------
+4. VIDEO LIBRARY AND DELETING
+-------------------------------------------------
+"Video library" in the menu has every competitor and video, with search,
+preview and filters. You can upload there too, or add a whole Mega folder.
+   - A video: click it → "Delete video". Or "Select" to delete several at once.
+     Copies saved on your PC are deleted; Mega files are not touched.
    - A competitor: click it → "Delete competitor".
    - A competition (even a published one with votes, e.g. test projects): the
      bin icon on its card, or "Delete" at the top of the competition.
      A backup is saved first, just in case.
-
-Tips:
-- Every video is shown whole: vertical phone videos, widescreen and square
-  are never cropped or stretched; spare space gets a soft blurred fill.
-- MP4 (H.264) plays on every phone. iPhone .MOV usually plays too. If a video
-  shows a red "!" it won't play in browsers: re-export it as MP4.
-- Want one exact video used in a competition? In the competition's Clips step
-  choose "Always the same clip", then click the video.
-
-
--------------------------------------------------
-4. MAKE A COMPETITION (about 2 minutes)
--------------------------------------------------
-Competitions, then "+ New competition". The tabs walk you through it in order:
-  1 Basics      name and description, plus options.
-  2 Entries     "+ Add videos" to upload or paste a Mega folder right here, or click
-                "Add" / "Add all" from the library. Drag to set the seeding (#1 = top seed).
-  3 Clips       random clip, always the same clip, or chosen per matchup.
-                Click clips to include or exclude them.
-  4 Statistics  optional little labels such as "28.4 PPG".
-  5 Bracket     built for you. Odd numbers are fine: top seeds get byes, and
-                participants never see a bye.
-                Click two entries to swap them. Formats: 1 v 1, triple threats,
-                or triple threats where the top 2 go through.
-  6 Preview & publish   "Open preview" shows exactly what a participant sees
-                (test picks are never counted). Then "Publish now".
+Every video is shown whole: vertical phone videos, widescreen and square are
+never cropped or stretched, as big as the screen allows, with a soft blurred
+fill in the spare space. MP4 (H.264) plays on every phone; if a video shows a
+red "!", re-export it as MP4.
 
 
 -------------------------------------------------
@@ -111,7 +160,7 @@ Competitions, then "+ New competition". The tabs walk you through it in order:
 -------------------------------------------------
 1. Wait until the bottom-left of the dashboard says "Public link is ON"
    (5–20 seconds after starting).
-2. Participants, then "+ Add people".
+2. "Invite people" in the menu, then "+ Add people".
    - Paste names, one per line, e.g.   Abbie, @abbie_tg
    - Or type a number to make that many blank links. People enter their own
      name and Telegram (or tick "I don't have Telegram").
@@ -127,7 +176,7 @@ Competitions, then "+ New competition". The tabs walk you through it in order:
 
 IMPORTANT, the address can change: the free public link gets a NEW address
 each time the app (or the link) restarts. When that happens, the dashboard shows
-a yellow notice and old links stop working. Go to Participants, click "Copy all
+a yellow notice and old links stop working. Go to "Invite people", click "Copy all
 updated messages" and send them again.
 Tip: start the app once, send links, and leave it running until voting is done.
 

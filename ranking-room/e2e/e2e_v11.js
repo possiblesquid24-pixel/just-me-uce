@@ -37,6 +37,8 @@ const j = async (p, o) => (await fetch(ORG + p, o)).json();
   await o.click("#newc");
   await o.fill("#nc-name", "Prettiest");
   await o.click("#nc-go");
+  await o.waitForSelector("#btxt");
+  await o.click('.tabs [data-t="entries"]');
   await o.waitForSelector("#addvc");
   await o.screenshot({ path: `${OUT}/u2_entries_addbar.png` });
   await o.click("#addvc");
@@ -74,7 +76,7 @@ const j = async (p, o) => (await fetch(ORG + p, o)).json();
   }
 
   // 5. publish, then check the participant screen frames every video whole
-  await o.click('.tabs button[data-t="publish"]');
+  await o.click('.tabs [data-t="publish"]');
   await o.click("#pub2"); await o.click("#cb1");
   await o.waitForSelector(".pill.published");
   const comp = (await j("/api/competitions")).find((c) => c.name === "Prettiest");

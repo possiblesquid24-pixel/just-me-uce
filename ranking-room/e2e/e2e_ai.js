@@ -1,0 +1,23 @@
+const { chromium } = require("playwright");
+const ORG = "http://127.0.0.1:8770";
+let fails = 0; const ok = (c, m) => { console.log((c ? "PASS " : "FAIL ") + m); if (!c) fails++; };
+(async () => {
+  const b = await chromium.launch(); const o = await (await b.newContext({ viewport: { width: 1366, height: 860 } })).newPage();
+  const errs = []; o.on("pageerror", (e) => errs.push(e.message));
+  await o.goto(ORG + "/"); await o.click("#newc"); await o.fill("#nc-name", "AI test"); await o.click("#nc-go");
+  await o.waitForSelector("#aitxt");
+  await o.waitForFunction(() => /Ready/.test(document.querySelector("#aist").textContent));
+  ok(true, "AI status: " + await o.locator("#aist").textContent());
+  await o.fill("#aitxt", "Cutest. Abby vs Jess and Kim vs Lou, winners meet in the final. Abby is a 3x champ.");
+  await o.click("#aigo");
+  await o.waitForFunction(() => /Done/.test(document.querySelector("#aist").textContent), null, { timeout: 20000 });
+  ok((await o.inputValue("#btxt")).startsWith("TITLE: Cutest"), "AI's mistake was repaired and its bracket put in the box for review");
+  await o.waitForSelector("#bchk .okbox");
+  ok((await (await fetch(ORG + "/api/competitions")).json()).find((c) => c.name === "AI test").entries === 0, "nothing built until Build is pressed");
+  await o.screenshot({ path: "/home/user/work/rrtest/shots/v12_ai.png" });
+  await o.click("#bgo"); await o.waitForSelector(".bracket .bmatch");
+  const c = (await (await fetch(ORG + "/api/competitions")).json()).find((c) => c.name === "Cutest");
+  ok(c && c.entries === 4, "built; TITLE line renamed the competition to Cutest");
+  ok(errs.length === 0, "no page errors " + errs.join("|"));
+  await b.close(); console.log(fails ? fails + " FAILED" : "ALL PASSED"); process.exit(fails ? 1 : 0);
+})();

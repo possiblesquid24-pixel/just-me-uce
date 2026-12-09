@@ -44,8 +44,8 @@ function route() {
   const h = location.hash.slice(1) || "home";
   const [page, arg] = h.split("/");
   S.page = page;
-  $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.p === page || (page === "comp" && a.dataset.p === "competitions")));
-  const fn = { home, library, competitions, comp: () => compEditor(+arg), participants, results: () => results(+arg || 0), settings }[page] || home;
+  $$("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.p === page || ((page === "comp" || page === "competitions") && a.dataset.p === "home")));
+  const fn = { home, library, competitions: home, comp: () => compEditor(+arg), participants, results: () => results(+arg || 0), settings }[page] || home;
   fn();
 }
 $$("#nav a").forEach((a) => (a.onclick = () => go(a.dataset.p)));
@@ -113,41 +113,30 @@ async function home(soft) {
   const st = S.status, c = st.counts, t = st.tunnel;
   const comps = soft && S._homeComps ? S._homeComps : await api("/api/competitions");
   S._homeComps = comps;
-  const steps = [
-    ["Add your videos", "Upload from your PC or add a Mega folder in Video library.", c.media > 0, "library"],
-    ["Create a competition", "Pick entries, choose clips, build the bracket.", c.competitions > 0, "competitions"],
-    ["Publish it", "Check the preview, then publish.", comps.some((x) => x.status !== "draft"), "competitions"],
-    ["Invite people", "Add names and send each person their own link.", c.participants > 0, "participants"],
-  ];
+  const live = comps.filter((x) => x.status === "published").length;
   $("#main").innerHTML = `
-    <div class="head"><div><h1>Welcome back</h1><div class="sub">Season ${esc(st.season.name)} · version ${esc(st.version)}</div></div>
-      <div class="row"><button class="primary" id="newc">+ New competition</button></div></div>
-    <div class="hero" id="herostate">
-      <div class="grow"><div class="row"><span class="dot ${t.state}"></span><span class="big">${t.state === "online" ? "Your public link is on" : t.state === "error" ? "The public link has a problem" : "Starting your public link…"}</span></div>
-        ${t.url ? `<code>${esc(t.url)}</code><div class="note">Participants' links all start with this address. Keep this app open while people vote.
-          ${t.previous_url && c.participants ? `<br><b style="color:var(--warn)">The address changed since last time</b> — re-send links from <a onclick="go('participants')">Participants</a>.` : ""}</div>`
-          : `<div class="note" style="margin-top:8px">${esc(t.error || "This takes 5–20 seconds after the app starts. Your PC needs internet.")}</div>`}</div>
-      <div class="row">${t.url ? `<button class="ghost" id="cp">Copy address</button>` : ""}<button class="ghost" onclick="go('participants')">Invite people</button></div>
-    </div>
-    <div class="grid g4" style="margin-top:16px">
-      <div class="tile"><b>${c.registered}<span style="font-size:15px;color:var(--mute)"> / ${c.participants}</span></b><span>joined / invited</span></div>
-      <div class="tile"><b>${comps.filter((x) => x.status === "published").length}</b><span>competitions live</span></div>
-      <div class="tile"><b>${c.submitted}</b><span>brackets submitted</span></div>
-      <div class="tile"><b>${c.active_now}</b><span>voting right now</span></div>
-    </div>
-    <h3>GETTING STARTED</h3>
-    <div class="steps">${steps.map((s, i) => `<div class="step ${s[2] ? "done" : ""}"><div class="n">${s[2] ? "✓" : i + 1}</div>
-      <div class="grow"><b>${s[0]}</b><span>${s[1]}</span></div><button class="small ghost" onclick="go('${s[3]}')">Open</button></div>`).join("")}</div>
-    ${comps.length ? `<h3>COMPETITIONS</h3><div class="grid g3">${comps.slice(0, 6).map(compCard).join("")}</div>` : ""}`;
+    <div class="head"><div><h1>Your competitions</h1><div class="sub">Season ${esc(st.season.name)}</div></div>
+      <button class="primary big" id="newc">+ New competition</button></div>
+    <div class="linkbar" id="herostate"><span class="dot ${t.state}"></span>
+      <div class="grow">${t.url ? `<b>Public link is on</b> <code>${esc(t.url)}</code>${t.previous_url && c.participants ? ` <span style="color:var(--warn)">· the address changed — re-send links from <a onclick="go('participants')">Invite people</a></span>` : ""}`
+        : `<b>${t.state === "error" ? "The public link has a problem" : "Starting your public link…"}</b> <span class="sub">${esc(t.error || "takes 5–20 seconds; your PC needs internet")}</span>`}</div>
+      ${t.url ? `<button class="small ghost" id="cp">Copy</button>` : ""}<button class="small ghost" onclick="go('participants')">Invite people</button></div>
+    ${comps.length ? `<div class="grid g3" style="margin-top:18px">${comps.map(compCard).join("")}</div>
+      <div class="statline">${c.participants} invited · ${c.registered} joined · ${live} live · ${c.submitted} brackets submitted${c.active_now ? ` · <b style="color:var(--ok)">${c.active_now} voting now</b>` : ""}</div>`
+      : `<div class="welcome"><h2>Make your first competition</h2>
+        <ol><li><b>Name it</b></li><li><b>Write the bracket</b> — paste it like <code>M1: Abby vs Jess</code>, or just list the names</li>
+        <li><b>Add each competitor's videos</b> — one at a time, with stats</li><li><b>Publish</b> and send people their links</li></ol>
+        <button class="primary big" id="newc2">+ New competition</button></div>`}`;
   if ($("#cp")) $("#cp").onclick = () => copy(t.url, "Address copied");
   $("#newc").onclick = newComp;
+  if ($("#newc2")) $("#newc2").onclick = newComp;
 }
 function compCard(x) {
   const p = x.started ? Math.round((100 * x.submitted) / Math.max(1, x.started)) : 0;
   return `<div class="panel ccard" style="cursor:pointer" onclick="go('comp/${x.id}')"><div class="row"><b class="grow">${esc(x.name)}</b>
     <span class="pill ${x.status}">${x.status === "published" ? "LIVE" : x.status.toUpperCase()}</span>
     <button class="small ghost xdel" title="Delete competition" onclick="event.stopPropagation();deleteComp(${x.id})">🗑</button></div>
-    <div class="sub" style="margin:6px 0 10px">${x.entries} entries · ${x.started} voting · ${x.submitted} submitted</div>
+    <div class="sub" style="margin:6px 0 10px">${x.entries} competitors · ${x.started} voting · ${x.submitted} submitted</div>
     <div class="mini"><i style="width:${p}%"></i></div></div>`;
 }
 async function deleteComp(cid) {
@@ -159,14 +148,16 @@ async function deleteComp(cid) {
   await guard(async () => { await api(`/api/competitions/${cid}`, { method: "DELETE" }); toast("Competition deleted"); if (S.page === "comp") go("competitions"); else route(); });
 }
 async function newComp() {
-  modal(`<h2>New competition</h2><div class="grid"><input id="nc-name" placeholder="Name, e.g. Best Dunk of 2026" maxlength="80">
-    <textarea id="nc-desc" rows="3" placeholder="Short description participants will see (optional)"></textarea></div>
-    <div class="foot"><button class="ghost" onclick="closeModal()">Cancel</button><button class="primary" id="nc-go">Create</button></div>`);
+  modal(`<h2>New competition</h2><p class="sub" style="margin-top:0">What's it called? You can change it later.</p>
+    <input id="nc-name" placeholder="e.g. Prettiest 2026" maxlength="80">
+    <div class="foot"><button class="ghost" onclick="closeModal()">Cancel</button><button class="primary" id="nc-go">Next: the bracket →</button></div>`);
   $("#nc-name").focus();
-  $("#nc-go").onclick = () => guard(async () => {
-    const c = await api("/api/competitions", { method: "POST", body: { name: $("#nc-name").value || "New competition", description: $("#nc-desc").value } });
-    closeModal(); S.tab = "entries"; go(`comp/${c.id}`);
+  const go2 = () => guard(async () => {
+    const c = await api("/api/competitions", { method: "POST", body: { name: $("#nc-name").value.trim() || "New competition" } });
+    closeModal(); S.tab = "bracket"; go(`comp/${c.id}`);
   });
+  $("#nc-go").onclick = go2;
+  $("#nc-name").onkeydown = (e) => { if (e.key === "Enter") go2(); };
 }
 
 // ------------------------------------------------------------------ LIBRARY
@@ -368,7 +359,7 @@ async function uploadFiles(list, opt = {}) {
   const made = [];
   let ok = 0;
   for (const f of files) {
-    const row = trayRow(f);
+    const row = opt.rowFor ? opt.rowFor(f) : trayRow(f);
     try {
       const r = await sendFile(f, entryId, row);
       row.set(97, "Checking it plays…");
@@ -376,6 +367,7 @@ async function uploadFiles(list, opt = {}) {
       if (opt.mode === "each") made.push((await api(`/api/media/${r.media_id}/as_entry`, { method: "POST", body: {} })).id);
       row.set(100, plays ? "Saved ✓ — plays fine" : "Saved, but this format won't play in browsers. Re-export as MP4.", plays ? "done" : "warn");
       ok++;
+      if (opt.onFile) opt.onFile(r.media_id, plays);
     } catch (e) { row.set(100, e.message, "bad"); }
   }
   if (opt.cid) {
@@ -383,7 +375,8 @@ async function uploadFiles(list, opt = {}) {
     if (opt.mode === "one" && entryId) await addToComp(opt.cid, [entryId]);
   }
   toast(`${ok} of ${files.length} uploaded`, 3000);
-  if (S.page === "library" || S.page === "comp") refresh();
+  if (opt.onAll) opt.onAll(ok);
+  else if (S.page === "library" || S.page === "comp") refresh();
 }
 function entryCard(e) {
   const th = (e.media.find((m) => m.id === e.thumb_media_id && m.thumb) || e.media.find((m) => m.thumb) || {}).thumb;
@@ -496,24 +489,27 @@ async function competitions() {
   if ($("#newc2")) $("#newc2").onclick = newComp;
 }
 
-const TABS = [["basics", "Basics"], ["entries", "Entries"], ["media", "Clips"], ["stats", "Statistics"], ["bracket", "Bracket"], ["publish", "Preview & publish"]];
+const STEPS = [["basics", "Name"], ["bracket", "Bracket"], ["people", "Competitors"], ["publish", "Publish"]];
+const EXTRAS = [["entries", "Entries & seeding"], ["media", "Clip rules"], ["stats", "Stat table"]];
+const TABS = [...STEPS, ...EXTRAS];
 async function compEditor(cid, keepTab) {
   const c = await api(`/api/competitions/${cid}`);
   S.comp = c;
   if (!keepTab && !TABS.some((t) => t[0] === S.tab)) S.tab = "basics";
   const draft = c.status === "draft";
-  const tabOk = { basics: !!c.name, entries: c.entries.length >= 2, media: true, stats: true, bracket: !!c.bracket && !c.problems.length, publish: !draft };
+  const tabOk = { basics: !!c.name, bracket: !!c.bracket && !c.problems.length, people: c.entries.length >= 2 && c.entries.every((e) => e.media.length), publish: !draft };
   $("#main").innerHTML = `<div class="head"><div><div class="row"><h1>${esc(c.name)}</h1><span class="pill ${c.status}">${c.status === "published" ? "LIVE" : c.status.toUpperCase()}</span></div>
-      <div class="sub">${c.entries.length} entries${c.runs.n ? ` · ${c.runs.n} voting · ${c.runs.submitted || 0} submitted` : ""}</div></div>
+      <div class="sub">${c.entries.length} competitor${c.entries.length === 1 ? "" : "s"}${c.runs.n ? ` · ${c.runs.n} voting · ${c.runs.submitted || 0} submitted` : ""}</div></div>
     <div class="row"><button class="ghost" id="pv">▶ Preview as participant</button>
       ${draft ? `<button class="primary" id="pub" ${c.problems.length ? "disabled title='Fix the items listed first'" : ""}>Publish</button>` :
         c.status === "published" ? `<button class="ghost" id="unpub">Back to draft</button><button class="ghost" id="close">Close voting</button>` : `<button class="ghost" id="reopen">Reopen</button>`}
       <button class="ghost" id="dup" title="Make an editable copy">Duplicate</button><button class="danger" id="del">Delete</button>
       ${!draft ? `<button class="ghost" onclick="go('results/${c.id}')">Results</button>` : ""}</div></div>
     ${!draft ? `<div class="banner">This competition is ${c.status === "published" ? "live" : "closed"}, so its entries, clips and bracket are locked. You can still change the name and description. To change more: “Back to draft” (only before anyone votes) or “Duplicate”.</div>` : ""}
-    <div class="tabs">${TABS.map(([k, l], i) => `<button data-t="${k}" class="${S.tab === k ? "on" : ""} ${tabOk[k] && S.tab !== k ? "ok" : ""}"><span class="k">${tabOk[k] && S.tab !== k ? "✓" : i + 1}</span>${l}</button>`).join("")}</div>
+    <div class="tabs">${STEPS.map(([k, l], i) => `<button data-t="${k}" class="${S.tab === k ? "on" : ""} ${tabOk[k] && S.tab !== k ? "ok" : ""}"><span class="k">${tabOk[k] && S.tab !== k ? "✓" : i + 1}</span>${l}</button>`).join("")}
+      <span class="grow"></span><span class="extras">More: ${EXTRAS.map(([k, l]) => `<a data-t="${k}" class="${S.tab === k ? "on" : ""}">${l}</a>`).join(" · ")}</span></div>
     <div id="tab"></div>`;
-  $$(".tabs button").forEach((b) => (b.onclick = () => { S.tab = b.dataset.t; compEditor(cid, true); }));
+  $$(".tabs [data-t]").forEach((b) => (b.onclick = () => { S.tab = b.dataset.t; compEditor(cid, true); }));
   $("#pv").onclick = () => guard(async () => { const r = await api(`/api/competitions/${cid}/preview`, { method: "POST" }); window.open(r.url, "rrpreview", "width=430,height=900"); });
   if ($("#pub")) $("#pub").onclick = () => publish();
   if ($("#unpub")) $("#unpub").onclick = () => guard(async () => { await api(`/api/competitions/${cid}/unpublish`, { method: "POST" }); toast("Back to draft"); compEditor(cid); });
@@ -521,7 +517,7 @@ async function compEditor(cid, keepTab) {
   if ($("#reopen")) $("#reopen").onclick = () => guard(async () => { await api(`/api/competitions/${cid}/reopen`, { method: "POST" }); compEditor(cid); });
   $("#dup").onclick = () => guard(async () => { const n = await api(`/api/competitions/${cid}/duplicate`, { method: "POST" }); toast("Copy created"); go(`comp/${n.id}`); });
   $("#del").onclick = () => deleteComp(cid);
-  ({ basics: tabBasics, entries: tabEntries, media: tabMedia, stats: tabStats, bracket: tabBracket, publish: tabPublish })[S.tab]();
+  ({ basics: tabBasics, entries: tabEntries, media: tabMedia, stats: tabStats, bracket: tabBracket, people: tabPeople, publish: tabPublish })[S.tab]();
 }
 const nextBtn = (t, label) => `<div class="row" style="margin-top:22px;justify-content:flex-end"><button class="primary" onclick="S.tab='${t}';compEditor(S.comp.id,true)">${label} →</button></div>`;
 async function saveComp(body) { S.comp = await api(`/api/competitions/${S.comp.id}`, { method: "PUT", body }); }
@@ -535,7 +531,7 @@ function tabBasics() {
     <div class="grid">
       <label class="opt"><input type="checkbox" id="b-edit" ${c.allow_edit_after_submit ? "checked" : ""}><div><b>Let people change picks after submitting</b><span>Until you close voting. They submit again after changing.</span></div></label>
       <label class="opt"><input type="checkbox" id="b-watch" ${c.require_watch_s ? "checked" : ""}><div><b>Make people watch before picking</b><span>Pick buttons unlock after each clip has played for <input id="b-ws" type="number" min="1" max="60" value="${c.require_watch_s || 3}" style="width:64px;padding:4px 6px"> seconds.</span></div></label>
-    </div></div>${nextBtn("entries", "Next: entries")}`;
+    </div></div>${nextBtn("bracket", "Next: the bracket")}`;
   const save = () => guard(() => saveComp({ name: $("#b-name").value.trim() || "Untitled", description: $("#b-desc").value,
     allow_edit_after_submit: $("#b-edit").checked ? 1 : 0, require_watch_s: $("#b-watch").checked ? +$("#b-ws").value || 3 : 0 }));
   $$("#tab input, #tab textarea").forEach((i) => (i.onchange = save));
@@ -558,7 +554,7 @@ async function tabEntries() {
     <div class="panel"><div class="row"><h2 class="grow">In this competition (${c.entries.length})</h2>${draft && c.entries.length > 1 ? `<button class="small ghost" id="shuf">Shuffle order</button>` : ""}</div>
       <div class="note" style="margin:4px 0 10px">The order is the seeding: #1 is the top seed. Drag to reorder. With an odd number, top seeds get byes (they skip round 1).</div>
       <div class="list" id="inl">${c.entries.map((e, i) => item(e, i, true)).join("") || `<div class="sub">Add entries from the library.</div>`}</div></div>
-  </div>${nextBtn("media", "Next: clips")}`;
+  </div>${nextBtn("bracket", "Back to the bracket")}`;
   const setIds = (ids) => guard(async () => { await api(`/api/competitions/${c.id}/entries`, { method: "PUT", body: { entry_ids: ids } }); compEditor(c.id, true); });
   $$("[data-add]").forEach((b) => (b.onclick = () => setIds([...inIds, +b.dataset.add])));
   $$("[data-rm]").forEach((b) => (b.onclick = () => setIds(inIds.filter((x) => x !== +b.dataset.rm))));
@@ -601,7 +597,7 @@ function tabMedia() {
     return `<div class="panel" style="padding:14px"><div class="row" style="margin-bottom:10px"><b class="grow">${esc(e.name)}</b>
       <span class="sub">${!e.media.length ? "No clips: shown as a text card" : mode === "fixed" ? (e.fixed_media_id ? "chosen" : "first clip (click to choose)") : allowed ? `${allowed.length} of ${e.media.length} clips` : `all ${e.media.length} clips`}</span></div>
       <div class="clips" data-e="${e.id}">${e.media.map((m) => clipHTML(m, mode === "fixed" ? { on: m.id === fixed, badge: m.id === fixed ? "✓" : "" } : { on: !allowed || allowed.includes(m.id), off: allowed && !allowed.includes(m.id) })).join("")}</div></div>`;
-  }).join("")}</div>${nextBtn("stats", "Next: statistics")}`;
+  }).join("")}</div>${nextBtn("people", "Back to competitors")}`;
   $$('input[name="mm"]').forEach((r) => (r.onchange = () => guard(async () => { await saveComp({ media_mode: r.value }); compEditor(c.id, true); })));
   $$('input[name="sc"]').forEach((r) => (r.onchange = () => guard(async () => { await saveComp({ random_scope: r.value }); toast("Saved"); })));
   if (!draft) return;
@@ -634,7 +630,7 @@ function tabStats() {
   </div>
   ${keys.length ? `<h3>VALUES FOR THIS COMPETITION (blank = use the library value)</h3><div class="panel" style="overflow:auto"><table><tr><th>ENTRY</th>${keys.map((k) => `<th>${esc(k.label || k.key)}</th>`).join("")}</tr>
     ${c.entries.map((e) => `<tr><td>${esc(e.name)}</td>${keys.map((k) => `<td><input data-e="${e.id}" data-k="${esc(k.key)}" value="${esc(val(e, k.key))}" style="min-width:90px"></td>`).join("")}</tr>`).join("")}</table></div>` : ""}
-  ${nextBtn("bracket", "Next: bracket")}`;
+  ${nextBtn("people", "Back to competitors")}`;
   const saveKeys = (ks) => guard(async () => { await saveComp({ stat_keys: ks }); compEditor(c.id, true); });
   $("#ss").onchange = () => guard(() => saveComp({ show_stats: $("#ss").checked ? 1 : 0 }));
   $("#kadd").onclick = () => saveKeys([...keys, { key: "Stat " + (keys.length + 1), label: "", shown: true }]);
@@ -651,42 +647,95 @@ function tabStats() {
 }
 
 const FORMATS = { h2h: "Head-to-head (1 v 1) every round", triple: "Triple threats every round (1 of 3 goes through)", triple_first: "Triple threats in round 1, then head-to-head", rank2: "Round 1 triple threats, top 2 go through, then head-to-head" };
-function tabBracket() {
-  const c = S.comp, draft = c.status === "draft", b = c.bracket;
+async function tabBracket() {
+  const c = S.comp, draft = c.status === "draft", b = c.bracket, custom = c.bracket_style === "custom";
   const ents = Object.fromEntries(c.entries.map((e) => [e.id, e]));
   const placed = new Set();
   (b ? b.rounds : []).forEach((r) => r.matches.forEach((m) => m.slots.forEach((s) => s && s.entry && placed.add(s.entry))));
   const unplaced = c.entries.filter((e) => !placed.has(e.id));
-  const seedOf = Object.fromEntries(c.entries.map((e, i) => [e.id, i + 1]));
+  const seedOf = custom ? {} : Object.fromEntries(c.entries.map((e, i) => [e.id, i + 1]));
   const mm = Object.fromEntries((c.match_media || []).map((x) => [x.match_id + ":" + x.entry_id, x.media_id]));
   const byes = b ? b.rounds[0].matches.reduce((n, m) => n + m.slots.filter((s) => s && s.bye).length, 0) : 0;
-  const cap = b ? b.rounds[0].matches.reduce((n, m) => n + m.slots.length, 0) : 0;
-  const mlabel = (id) => { const [r, m] = id.slice(1).split("m"); return `${b.rounds[+r].name} · match ${+m + 1}`; };
-  $("#tab").innerHTML = `<div class="panel"><div class="row">
-      <div style="min-width:320px" class="grow"><h3 style="margin-top:0">FORMAT</h3><select id="fmt" ${draft ? "" : "disabled"}>${Object.entries(FORMATS).map(([k, v]) => `<option value="${k}" ${c.bracket_style === k ? "selected" : ""}>${v}</option>`).join("")}</select></div>
-      ${draft ? `<div><h3 style="margin-top:0">&nbsp;</h3><button class="ghost" id="rebuild">Rebuild from seeding</button> <button class="ghost" id="shuffle">Random draw</button></div>` : ""}</div>
-    ${b ? `<div class="note" style="margin-top:12px">${c.entries.length} entries → ${cap}-place bracket${byes ? `, <b>${byes} bye${byes > 1 ? "s" : ""}</b> (top seeds skip round 1; participants never see a bye)` : ""}. ${b.rounds.length} rounds, ${c.entries.length - 1} picks per person in head-to-head.</div>` : ""}
-    ${b && draft && byes > c.entries.length / 2 ? `<div class="banner" style="margin:12px 0 0">Heads up: with ${c.entries.length} entries this format leaves ${byes} empty spots, so many entries skip round 1. ${c.bracket_style === "h2h" ? "" : "“Head-to-head” or “Triple threats in round 1” may fit better. "}Formats fit best when the number of entries is close to ${c.bracket_style === "triple" ? "3, 9, 27…" : c.bracket_style === "rank2" || c.bracket_style === "triple_first" ? "3, 6, 12, 24, 48…" : "2, 4, 8, 16, 32…"}.</div>` : ""}
-    ${draft ? `<div class="note" style="margin-top:6px"><b>Edit by clicking:</b> click one entry, then another to swap them. Click an entry, then <i>Make bye</i> to remove it from that spot. ${c.media_mode === "manual" ? "Click 🎬 to choose the clip for that matchup." : ""}</div>` : ""}
-  </div>
-  ${c.problems.length ? `<div class="probs" style="margin-top:14px"><b>To fix before publishing:</b><ul>${c.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>` : b ? `<div class="okbox" style="margin-top:14px">✓ The bracket is valid.</div>` : ""}
-  ${unplaced.length && draft ? `<div class="panel" style="margin-top:14px"><b>Not placed:</b> ${unplaced.map((e) => `<button class="small ghost" data-up="${e.id}">${esc(e.name)}</button>`).join(" ")} <span class="sub">— click one, then click a spot.</span></div>` : ""}
+  const labelOf = {};
+  (b ? b.rounds : []).forEach((r, ri) => r.matches.forEach((m, mi) => (labelOf[m.id] = m.label || `${r.name} · match ${mi + 1}`)));
+  const picks = b ? b.rounds.reduce((n, r) => n + r.matches.filter((m) => m.slots.filter((s) => s && !s.bye).length > r.advance).length, 0) : 0;
+  $("#tab").innerHTML = `${draft && b ? `<details class="autoopts" id="edtxt"><summary>✎ Change the bracket — edit it as text, paste a new one, or describe it to AI</summary><div style="height:12px"></div>` : ""}${draft ? `<div class="two bb">
+    <div class="panel"><h2>Write or paste your bracket</h2>
+      <div class="sub" style="font-size:13px;margin-bottom:10px">One match per line: <code>M1: Abby vs Jess -> ?</code> · <code>W(M1)</code> = the winner of M1 · <code>BYE</code> = empty spot · a line on its own (like <code>QUARTERFINALS</code>) starts a round. <b>Or just list the names</b>, one per line, and the app makes the bracket.</div>
+      <textarea id="btxt" rows="16" spellcheck="false" class="mono" placeholder="PLAY-IN ROUND&#10;P1: Kate vs Ditria -> ?&#10;P2: Holly vs Phoebe -> ?&#10;&#10;SEMIFINALS&#10;SF1: Raisa vs W(P1) -> ?&#10;SF2: Izzy vs W(P2) -> ?&#10;&#10;FINAL: W(SF1) vs W(SF2) -> ?&#10;&#10;STATS&#10;Raisa: 15x champ"></textarea>
+      <div id="bchk" class="bchk"></div>
+      <div class="row" style="margin-top:10px"><select id="lfmt" class="hidden" style="max-width:360px">${Object.entries(FORMATS).map(([k, v]) => `<option value="${k}" ${c.bracket_style === k ? "selected" : ""}>${v}</option>`).join("")}</select>
+        <span class="grow"></span><button class="small ghost" id="tpl">Template</button><button class="small ghost" id="ex">Play-in example</button><button class="primary" id="bgo">Build bracket</button></div></div>
+    <div class="panel"><h2>Or describe it to AI <span class="pill">optional</span></h2>
+      <div class="sub" style="font-size:13px;margin-bottom:10px">Uses Ollama on this PC (nothing goes online). It writes the bracket into the box for you to check. Nothing is built until you press <b>Build bracket</b>.</div>
+      <textarea id="aitxt" rows="7" placeholder="e.g. Prettiest 2026. Play-in: Kate vs Ditria and Holly vs Phoebe. The winners face Raisa and Izzy in the semis, then the final. Raisa is a 15x champ."></textarea>
+      <div class="row" style="margin-top:10px"><span id="aist" class="sub grow" style="font-size:12.5px"></span><button class="ghost" id="aigo">✨ Write it for me</button></div></div>
+  </div>` : ""}${draft && b ? `</details>` : ""}
+  ${b ? `<div class="row" style="margin-top:18px"><h2 class="grow" style="margin:0">Your bracket</h2>
+      <span class="sub" id="bsum">${c.entries.length} competitors · ${b.rounds.length} rounds · ${picks} matchups${byes && !custom ? ` · ${byes} bye${byes > 1 ? "s" : ""} (top seeds skip round 1)` : ""}</span></div>
+    ${draft && !custom ? `<details class="autoopts"><summary>Automatic options</summary><div class="row" style="margin-top:10px"><select id="fmt" style="max-width:380px">${Object.entries(FORMATS).map(([k, v]) => `<option value="${k}" ${c.bracket_style === k ? "selected" : ""}>${v}</option>`).join("")}</select>
+      <button class="ghost small" id="rebuild">Rebuild from seeding</button><button class="ghost small" id="shuffle">Random draw</button></div></details>` : ""}
+    ${draft ? `<div class="note" style="margin-top:6px">Fine-tune by clicking: click one competitor, then another, to swap them.${c.media_mode === "manual" ? " Click 🎬 to choose the clip for that matchup." : ""}</div>` : ""}` : ""}
+  ${c.problems.length && b ? `<div class="probs" style="margin-top:14px"><b>To fix before publishing:</b><ul>${c.problems.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>` : ""}
+  ${unplaced.length && draft && b ? `<div class="panel" style="margin-top:14px"><b>Not placed:</b> ${unplaced.map((e) => `<button class="small ghost" data-up="${e.id}">${esc(e.name)}</button>`).join(" ")} <span class="sub">— click one, then click a spot.</span></div>` : ""}
   <div id="selbar" class="panel hidden" style="margin-top:14px;position:sticky;top:0;z-index:5"></div>
-  ${b ? `<div class="bracket" style="margin-top:14px">${b.rounds.map((r, ri) => `<div class="bround"><h4>${esc(r.name.toUpperCase())}${r.advance > 1 ? ` · TOP ${r.advance} ADVANCE` : ""}</h4>
-    ${r.matches.map((m) => `<div class="bmatch"><div class="mid"><span>Match ${m.id.split("m")[1] * 1 + 1}</span><span>${m.slots.length === 3 ? "triple threat" : ""}</span></div>
+  ${b ? `<div class="bracket" style="margin-top:14px">${b.rounds.map((r) => `<div class="bround"><h4>${esc(r.name.toUpperCase())}${r.advance > 1 ? ` · TOP ${r.advance} ADVANCE` : ""}</h4>
+    ${r.matches.map((m) => `<div class="bmatch"><div class="mid"><span>${esc(labelOf[m.id].includes(" · ") ? labelOf[m.id].split(" · ")[1] : labelOf[m.id])}</span><span>${m.slots.length === 3 ? "triple threat" : ""}</span></div>
       ${m.slots.map((s, si) => { const key = `${m.id}:${si}`;
         if (s && s.entry) { const e = ents[s.entry] || { name: "(removed entry)" }; const chosen = mm[m.id + ":" + s.entry];
-          return `<div class="slot ${S.sel === key ? "picked" : ""}" data-s="${key}"><span class="s">${seedOf[s.entry] || ""}</span>${esc(e.name)}${c.media_mode === "manual" && e.media && e.media.length > 1 ? `<span class="cl" data-clip="${m.id}:${s.entry}">🎬${chosen ? "✓" : ""}</span>` : ""}</div>`; }
-        if (s && s.from) return `<div class="slot from" data-s="${key}">${s.place > 1 ? "2nd of" : "Winner of"} ${esc(mlabel(s.from).split(" · ")[1])}</div>`;
-        return `<div class="slot bye ${S.sel === key ? "picked" : ""}" data-s="${key}">bye</div>`; }).join("")}</div>`).join("")}</div>`).join("")}</div>` :
-    `<div class="empty" style="margin-top:14px">Add at least 2 entries to build the bracket.</div>`}
-  ${nextBtn("publish", "Next: preview & publish")}`;
+          return `<div class="slot ${S.sel === key ? "picked" : ""}" data-s="${key}">${seedOf[s.entry] ? `<span class="s">${seedOf[s.entry]}</span>` : ""}${esc(e.name)}${e.media && !e.media.length ? `<span class="novid" title="No videos yet">no video</span>` : ""}${c.media_mode === "manual" && e.media && e.media.length > 1 ? `<span class="cl" data-clip="${m.id}:${s.entry}">🎬${chosen ? "✓" : ""}</span>` : ""}</div>`; }
+        if (s && s.from) return `<div class="slot from" data-s="${key}">${s.place > 1 ? "2nd of" : "Winner of"} ${esc(labelOf[s.from])}</div>`;
+        return `<div class="slot bye ${S.sel === key ? "picked" : ""}" data-s="${key}">bye</div>`; }).join("")}</div>`).join("")}</div>`).join("")}</div>
+    ${nextBtn("people", "Next: add each competitor's videos")}` : ""}`;
   if (!draft) return;
+  // ---- the text box
+  const btxt = $("#btxt");
+  const cur = await api(`/api/competitions/${c.id}/bracket/text`);
+  if (cur.text && !btxt.value) btxt.value = cur.text;
+  let tmr;
+  const check = async () => {
+    const t = btxt.value.trim();
+    if (!t) { $("#bchk").innerHTML = ""; $("#lfmt").classList.add("hidden"); return; }
+    const r = await api(`/api/competitions/${c.id}/bracket/text`, { method: "POST", body: { text: t, check: true } }).catch((e) => ({ ok: false, problems: [e.message] }));
+    $("#lfmt").classList.toggle("hidden", !(r.ok && r.kind === "list"));
+    $("#bchk").innerHTML = r.ok ? `<div class="okbox">✓ ${r.kind === "list" ? `A list of ${r.names.length} names — choose a format, then Build.` : `${r.names.length} competitors, ${r.rounds.length} rounds (${r.rounds.map((x) => esc(x.name)).join(" → ")})`}${r.new.length ? `<br><span class="sub">${r.new.length} new competitor${r.new.length > 1 ? "s" : ""}${r.existing.length ? `, ${r.existing.length} already in your library (their videos come with them)` : ""}.</span>` : r.existing.length ? `<br><span class="sub">All already in your library — their videos come with them.</span>` : ""}</div>`
+      : `<div class="probs"><b>Almost — fix these:</b><ul>${r.problems.slice(0, 8).map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>`;
+    return r;
+  };
+  btxt.oninput = () => { clearTimeout(tmr); tmr = setTimeout(check, 450); };
+  if (btxt.value) check();
+  const putText = (t) => { btxt.value = t; check(); btxt.focus(); };
+  $("#tpl").onclick = async () => { if (btxt.value.trim() && !(await confirmBox("Replace what's in the box?", "The box will be filled with the template.", "Replace"))) return; putText((await api("/api/bracket_text/template")).template); };
+  $("#ex").onclick = async () => { if (btxt.value.trim() && !(await confirmBox("Replace what's in the box?", "The box will be filled with the play-in example.", "Replace"))) return; putText((await api("/api/bracket_text/template")).example); };
+  $("#bgo").onclick = () => guard(async () => {
+    const r = await check();
+    if (!r || !r.ok) return toast("Fix the items in red first", 3000);
+    if (b && !(await confirmBox("Replace the current bracket?", "Competitors stay in your library with their videos.", "Build bracket"))) return;
+    const out = await api(`/api/competitions/${c.id}/bracket/text`, { method: "POST", body: { text: btxt.value, style: $("#lfmt").value } });
+    toast(`Bracket built — ${out.summary.names.length} competitors`, 3000); S.sel = null; compEditor(c.id, true);
+  });
+  // ---- AI
+  const aist = $("#aist");
+  api("/api/ai/status").then((st) => { aist.textContent = st.available ? `Ready · ${st.model}` : "Ollama not detected — it will try to start it when you press the button."; }).catch(() => {});
+  $("#aigo").onclick = () => guard(async () => {
+    const d = $("#aitxt").value.trim();
+    if (d.length < 5) return toast("Describe the bracket first");
+    const bt = $("#aigo"); bt.disabled = true; bt.innerHTML = `<span class="spin"></span> Writing… (can take a minute)`;
+    try {
+      const r = await api("/api/ai/bracket", { method: "POST", body: { text: d } });
+      putText(r.text);
+      aist.innerHTML = (r.problems.length ? "<b style='color:var(--warn)'>The AI's version needs a fix — see the notes under the box.</b>" : `Done (${esc(r.model)}). <b>Read it over</b> — small AI models make mistakes — then press Build bracket.`)
+        + (r.notes && r.notes.length ? `<ul class="ainotes">${r.notes.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "");
+    } finally { bt.disabled = false; bt.textContent = "✨ Write it for me"; }
+  });
+  if (!b) return;
+  // ---- automatic options and click-to-swap
   const build = (body) => guard(async () => { S.sel = null; await api(`/api/competitions/${c.id}/bracket/build`, { method: "POST", body }); compEditor(c.id, true); });
-  const fmtBody = () => ({ style: $("#fmt").value });
-  $("#fmt").onchange = () => build(fmtBody());
-  $("#rebuild").onclick = () => build(fmtBody());
-  $("#shuffle").onclick = () => build({ ...fmtBody(), order: "shuffle" });
+  if ($("#fmt")) {
+    $("#fmt").onchange = () => build({ style: $("#fmt").value });
+    $("#rebuild").onclick = () => build({ style: $("#fmt").value });
+    $("#shuffle").onclick = () => build({ style: $("#fmt").value, order: "shuffle" });
+  }
   const save = (nb) => guard(async () => { S.sel = null; S.comp = await api(`/api/competitions/${c.id}/bracket`, { method: "PUT", body: { bracket: nb } }); compEditor(c.id, true); });
   const slotAt = (nb, key) => { const [mid, si] = key.split(":"); const m = nb.rounds.flatMap((r) => r.matches).find((x) => x.id === mid); return [m, +si]; };
   const selbar = () => {
@@ -694,8 +743,8 @@ function tabBracket() {
     if (!S.sel) return bar.classList.add("hidden");
     bar.classList.remove("hidden");
     if (S.sel.startsWith("u:")) { bar.innerHTML = `Now click the spot for <b>${esc(ents[+S.sel.slice(2)].name)}</b>. <button class="small ghost" id="selx">Cancel</button>`; }
-    else bar.innerHTML = `Selected. Click another entry or bye to swap. <button class="small ghost" id="mkbye">Make bye</button> <button class="small ghost" id="selx">Cancel</button>`;
-    $("#selx").onclick = () => { S.sel = null; tabBracket(); };
+    else bar.innerHTML = `Selected. Click another competitor or bye to swap. <button class="small ghost" id="mkbye">Make bye</button> <button class="small ghost" id="selx">Cancel</button>`;
+    $("#selx").onclick = () => { S.sel = null; $$(".slot").forEach((x) => x.classList.remove("picked")); selbar(); };
     if ($("#mkbye")) $("#mkbye").onclick = () => { const nb = JSON.parse(JSON.stringify(b)); const [m, si] = slotAt(nb, S.sel); m.slots[si] = { bye: true }; save(nb); };
   };
   selbar();
@@ -707,12 +756,122 @@ function tabBracket() {
     if (!S.sel) { S.sel = key; $$(".slot").forEach((s) => s.classList.toggle("picked", s.dataset.s === key)); return selbar(); }
     const nb = JSON.parse(JSON.stringify(b));
     if (S.sel.startsWith("u:")) { const [m, si] = slotAt(nb, key); m.slots[si] = { entry: +S.sel.slice(2) }; return save(nb); }
-    if (S.sel === key) { S.sel = null; return tabBracket(); }
+    if (S.sel === key) { S.sel = null; $$(".slot").forEach((x) => x.classList.remove("picked")); return selbar(); }
     const [m1, a] = slotAt(nb, S.sel), [m2, z] = slotAt(nb, key);
     [m1.slots[a], m2.slots[z]] = [m2.slots[z], m1.slots[a]];
     save(nb);
   }));
 }
+// ------------------------------------------------------------------ STEP 3: competitors, one at a time
+function tabPeople() {
+  const c = S.comp, draft = c.status === "draft";
+  const done = c.entries.filter((e) => e.media.length).length;
+  const th = (e) => (e.media.find((m) => m.id === e.thumb_media_id && m.thumb) || e.media.find((m) => m.thumb) || {}).thumb;
+  $("#tab").innerHTML = !c.entries.length ? `<div class="empty">No competitors yet. Write the bracket first.<br><br><button class="primary" onclick="S.tab='bracket';compEditor(S.comp.id,true)">← Go to the bracket</button></div>` : `
+    <div class="panel addbar"><div class="grow"><b>${done} of ${c.entries.length} competitors have videos</b>
+      <div class="mini" style="margin-top:8px;max-width:420px"><i style="width:${Math.round((100 * done) / c.entries.length)}%"></i></div></div>
+      ${draft ? `<button class="primary big" id="pstart">${done && done < c.entries.length ? "Continue →" : done ? "Go through them again →" : "Start with the first one →"}</button>` : ""}</div>
+    ${draft ? `<details class="autoopts" style="margin-top:12px"><summary>Got a Mega folder with one subfolder per competitor? Add it all at once</summary>
+      <div class="note" style="margin:10px 0">Name each subfolder exactly like the competitor (e.g. <b>Abby</b>). Their videos are matched by name. In Mega: right-click the folder → Share → copy the link.</div>
+      <div class="row"><input id="pmega" placeholder="https://mega.nz/folder/…#…" style="flex:1"><button class="ghost" id="pmgo">Match videos from Mega</button></div></details>` : ""}
+    <div class="cards" style="margin-top:16px">${c.entries.map((e, i) => `<div class="ecard pcard ${e.media.length ? "ok" : ""}" data-i="${i}"><div class="th">${th(e) ? `<img src="${th(e)}" loading="lazy" alt="">` : `<div class="ini">${esc(ini(e.name))}</div>`}
+      <span class="cnt">${e.media.length ? `✓ ${e.media.length} video${e.media.length === 1 ? "" : "s"}` : "no videos"}</span></div>
+      <div class="bd"><b>${esc(e.name)}</b><span>${e.media.length > 1 ? (e.fixed_media_id ? "always the same video" : "random video each matchup") : e.media.length ? "1 video" : "click to add videos"}${e.notes ? " · " + esc(e.notes.split("\n")[0]) : ""}</span></div></div>`).join("")}</div>
+    ${nextBtn("publish", "Next: preview & publish")}`;
+  if (!c.entries.length) return;
+  $$(".pcard").forEach((el) => (el.onclick = () => draft ? personStep(+el.dataset.i) : toast("This competition is locked. Duplicate it to change videos.")));
+  if (!draft) return;
+  $("#pstart").onclick = () => { const i = c.entries.findIndex((e) => !e.media.length); personStep(i >= 0 && done ? i : 0); };
+  $("#pmgo").onclick = () => guard(async () => {
+    const bt = $("#pmgo"); bt.disabled = true; bt.innerHTML = `<span class="spin"></span> Reading Mega…`;
+    try {
+      const r = await api("/api/sources", { method: "POST", body: { url: $("#pmega").value } });
+      makeThumbs();
+      const nc = await api(`/api/competitions/${c.id}`);
+      const got = nc.entries.filter((e) => e.media.length).length;
+      toast(`Mega: ${r.report.files} videos found · ${got} of ${nc.entries.length} competitors now have videos`, 6000);
+      compEditor(c.id, true);
+    } finally { if ($("#pmgo")) { bt.disabled = false; bt.textContent = "Match videos from Mega"; } }
+  });
+}
+
+async function personStep(i) {
+  const c = S.comp = await api(`/api/competitions/${S.comp.id}`);
+  const e = c.entries[i];
+  if (!e) { closeModal(); return compEditor(c.id, true); }
+  const n = c.entries.length, last = i === n - 1;
+  const lib = (await api("/api/media")).filter((m) => !e.media.some((x) => x.id === m.id));
+  const fixed = e.fixed_media_id && e.media.some((m) => m.id === e.fixed_media_id) ? e.fixed_media_id : null;
+  modal(`<div class="pstep" data-e="${e.id}">
+    <div class="row"><span class="sub">Competitor ${i + 1} of ${n}</span><span class="grow"></span><button class="small ghost" id="px">✕ Close</button></div>
+    <div class="mini" style="margin:8px 0 16px"><i style="width:${Math.round((100 * (i + 1)) / n)}%"></i></div>
+    <input id="pname" class="pname" value="${esc(e.name)}" maxlength="80" aria-label="Name">
+    <h3>${esc(e.name).toUpperCase()}'S VIDEOS</h3>
+    <div class="clips" id="pclips">${e.media.map((m) => `<div class="pclip ${fixed === m.id ? "fixed" : ""}" data-m="${m.id}">${clipHTML(m, { badge: fixed === m.id ? "★ always shown" : "" })}<button class="small ghost rm" data-rm="${m.id}" title="Remove from ${esc(e.name)}">✕</button></div>`).join("")}
+      <div class="drop pdrop" id="pdrop"><b>+ Drop videos here</b><span>or <a id="ppick">choose files</a></span><input type="file" id="pfiles" multiple accept="video/mp4,video/quicktime,video/webm,image/*" class="hidden"></div></div>
+    <div id="pup"></div>
+    ${lib.length ? `<select id="plib" style="margin-top:10px;max-width:420px"><option value="">…or pick a video already in your library</option>${lib.map((m) => `<option value="${m.id}">${esc(m.description || m.name)}</option>`).join("")}</select>` : ""}
+    <div id="ppv" style="margin-top:12px;text-align:center"></div>
+    ${e.media.length > 1 ? `<h3>WHICH VIDEO DO VOTERS SEE?</h3><div class="grid g2">
+      <label class="opt"><input type="radio" name="pm" value="random" ${fixed ? "" : "checked"}><div><b>A random one</b><span>Picked once per matchup, then it stays the same.</span></div></label>
+      <label class="opt"><input type="radio" name="pm" value="fixed" ${fixed ? "checked" : ""}><div><b>Always the same one</b><span>${fixed ? "The ★ video. Click another video to change it." : "Click the video to use."}</span></div></label></div>` : ""}
+    <h3>STATS (optional · shown under ${esc(e.name)}'s name · one per line)</h3>
+    <textarea id="pnotes" rows="3" maxlength="600" placeholder="e.g. 15x Thiccest champ&#10;Reigning queen">${esc(e.notes || "")}</textarea>
+    <div class="foot"><button class="ghost" id="pback" ${i === 0 ? "disabled" : ""}>← Back</button><span class="grow"></span>
+      ${!e.media.length ? `<span class="sub" style="font-size:12.5px">No videos? They'll show as a name card.</span>` : ""}
+      <button class="primary big" id="pnext">${last ? "Save & finish ✓" : "Save & next →"}</button></div></div>`, true);
+  let uploading = 0;
+  const saveThis = async () => {
+    const name = $("#pname").value.trim();
+    if (name && name !== e.name) await api(`/api/entries/${e.id}`, { method: "PUT", body: { name } });
+    const notes = $("#pnotes").value;
+    if (notes.trim() !== (e.notes || "").trim()) await api(`/api/competitions/${c.id}/entry/${e.id}/notes`, { method: "PUT", body: { notes } });
+  };
+  const goTo = (j) => guard(async () => {
+    if (uploading && !(await confirmBox("Videos are still uploading", "They keep uploading in the background and will appear when done.", "Continue anyway"))) return personStep(i);
+    await saveThis();
+    if (j >= n) { closeModal(); toast("All competitors saved ✓"); S.tab = "people"; return compEditor(c.id, true); }
+    personStep(j);
+  });
+  $("#pnext").onclick = () => goTo(i + 1);
+  $("#pback").onclick = () => goTo(i - 1);
+  $("#px").onclick = () => guard(async () => { await saveThis(); closeModal(); compEditor(c.id, true); });
+  const reopen = () => guard(async () => { await saveThis(); personStep(i); });
+  const mode = () => ($('input[name="pm"]:checked') || {}).value || "random";
+  $$('input[name="pm"]').forEach((r) => (r.onchange = () => guard(async () => {
+    await api(`/api/competitions/${c.id}/entry/${e.id}`, { method: "PUT", body: { fixed_media_id: r.value === "fixed" ? (fixed || e.media[0].id) : null } });
+    reopen();
+  })));
+  $$("#pclips .pclip").forEach((el) => (el.onclick = (ev) => {
+    const mid = +el.dataset.m, m = e.media.find((x) => x.id === mid);
+    if (ev.target.dataset.rm) return guard(async () => {
+      if (!(await confirmBox(`Remove this video from ${e.name}?`, "It stays in your Video library.", "Remove"))) return personStep(i);
+      await saveThis(); await api(`/api/entries/${e.id}/media/${mid}`, { method: "DELETE" });
+      if (fixed === mid) await api(`/api/competitions/${c.id}/entry/${e.id}`, { method: "PUT", body: { fixed_media_id: null } });
+      personStep(i);
+    });
+    if (mode() === "fixed" && fixed !== mid) return guard(async () => { await api(`/api/competitions/${c.id}/entry/${e.id}`, { method: "PUT", body: { fixed_media_id: mid } }); reopen(); });
+    $$("#pclips .clip").forEach((x) => x.classList.toggle("on", +x.dataset.m === mid));
+    playInto($("#ppv"), m);
+  }));
+  if ($("#plib")) $("#plib").onchange = () => guard(async () => { await saveThis(); await api(`/api/entries/${e.id}/media`, { method: "POST", body: { media_ids: [+$("#plib").value] } }); personStep(i); });
+  const up = (fl) => {
+    if (!fl || !fl.length) return;
+    uploading += fl.length;
+    uploadFiles(fl, {
+      mode: "entry", entryId: e.id,
+      rowFor: (f) => { const id = "pu" + Math.random().toString(36).slice(2, 8);
+        $("#pup").insertAdjacentHTML("beforeend", `<div class="trow" id="${id}"><div class="nm">${esc(f.name)}</div><div class="mini"><i style="width:0%"></i></div><div class="st">Waiting…</div></div>`);
+        return { set(pct, text, cls) { const r = document.getElementById(id); if (!r) return; if (pct != null) $("i", r).style.width = pct + "%"; if (text) $(".st", r).textContent = text; if (cls) r.className = "trow " + cls; } }; },
+      onFile: () => { uploading--; },
+      onAll: () => { uploading = 0; const ps = $(".pstep"); if (ps && +ps.dataset.e === e.id && !$("#modal").classList.contains("hidden")) reopen(); else if (!ps && S.page === "comp") compEditor(c.id, true); },
+    });
+  };
+  $("#ppick").onclick = () => $("#pfiles").click();
+  $("#pfiles").onchange = () => up($("#pfiles").files);
+  dropZone($("#pdrop"), up);
+}
+
 function clipPicker(key) {
   const [mid, eid] = key.split(":");
   const c = S.comp, e = c.entries.find((x) => x.id === +eid);
