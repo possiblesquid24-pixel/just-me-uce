@@ -7,8 +7,8 @@ Windows app, works offline. Latest version: 1.2.0.
 
 # BCD Official Ranking Room
 
-Windows app for private bracket voting. Latest version: 1.3.0.
+Windows app for private bracket voting. Latest version: 1.4.0.
 
 - **First install:** download `BCD_Ranking_Room.zip`, extract it, double-click `Start Ranking Room.bat`.
-- **Already installed (1.0, 1.1 or 1.2):** close the app, download `BCD_Ranking_Room_update_1.3.zip`, extract it, and copy its `BCD_Ranking_Room` folder over your existing one (choose *Replace*). Your competitions, videos, votes and links are kept.
+- **Already installed (1.0 to 1.3):** close the app, download `BCD_Ranking_Room_update_1.4.zip`, extract it, and copy its `BCD_Ranking_Room` folder over your existing one (choose *Replace*). Your competitions, videos, votes and links are kept.
 - How to use it: `HOW TO USE.txt` inside the zip. Source and tests: `ranking-room/`.

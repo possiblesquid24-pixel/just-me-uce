@@ -191,3 +191,23 @@ details.autoopts summary{cursor:pointer;color:var(--mute);font-size:13px;font-we
 .pclip.unused .clip{opacity:.55}.pclip.unused .usebtn{background:var(--gold);color:#1b1300;border:0}
 details.others{margin-top:14px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
 details.others summary{cursor:pointer;color:var(--mute);font-size:13px}
+
+/* 1.4: activity feed */
+.acts { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.act { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; border-radius: 9px; background: rgba(255,255,255,.03); font-size: 13.5px; }
+.act.submitted span:first-child { color: var(--ok); font-weight: 600; }
+.li.prob img, .li.prob .ph { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; }
+.li.prob .sub { display: block; margin-top: 3px; line-height: 1.4; }
+
+/* 1.4: profile picture picker */
+.avov { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.72); display: grid; place-items: center; padding: 16px; }
+.avbox { background: var(--panel, #15151b); border: 1px solid rgba(255,255,255,.08); border-radius: 18px; padding: 18px 20px; width: min(980px, 100%); max-height: 94vh; overflow: auto; }
+.avcols { display: grid; grid-template-columns: 1fr 340px; gap: 20px; }
+.avright canvas { width: 320px; height: 320px; border-radius: 14px; touch-action: none; cursor: grab; display: block; }
+.avright input[type=range] { width: 320px; margin: 10px 0 4px; }
+.avframes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.avfr { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; cursor: pointer; border: 2px solid transparent; background: #000; }
+.avfr.on { border-color: var(--gold, #f5b942); }
+.avbtn { display: inline-flex; align-items: center; gap: 10px; cursor: pointer; }
+.avbtn .avi { width: 54px; height: 54px; border-radius: 50%; object-fit: cover; background: rgba(255,255,255,.06); display: grid; place-items: center; font-weight: 700; border: 2px solid rgba(255,255,255,.12); }
+@media (max-width: 760px) { .avcols { grid-template-columns: 1fr; } }

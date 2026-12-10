@@ -62,6 +62,53 @@ async function poll() {
 }
 setInterval(poll, 5000);
 
+// ------------------------------------------------------------------ vote notifications
+const ACT = { since: 0, unseen: 0, items: [] };
+const notifyMode = () => localStorage.getItem("rr_notify") || "all";      // all | finished | off
+async function pollActivity() {
+  let a;
+  try { a = await api(`/api/activity?since=${ACT.since || 0}`); } catch (e) { return; }
+  const fresh = ACT.since ? a.items.filter((x) => !ACT.items.some((y) => y.id === x.id)) : [];
+  if (!ACT.since) ACT.items = a.items.slice(0, 30);
+  else ACT.items = [...fresh, ...ACT.items].slice(0, 30);
+  ACT.since = ACT.since || Math.max(0, a.now - 6 * 3600);
+  if (!fresh.length) return;
+  const mode = notifyMode();
+  const shown = fresh.filter((x) => mode === "all" || (mode === "finished" && x.kind === "submitted"));
+  if (!shown.length) { renderActivity(); return; }
+  const text = shown.length === 1 ? shown[0].text : `${shown.length} new: ` + shown.slice(0, 3).map((x) => x.text).join(" · ");
+  toast("🔔 " + text, 5000);
+  if (document.hidden || !document.hasFocus()) { ACT.unseen += shown.length; document.title = `(${ACT.unseen}) Ranking Room`; }
+  if ("Notification" in window && Notification.permission === "granted") {
+    try { new Notification("Ranking Room", { body: text, tag: "rr-" + shown[0].id, silent: false }); } catch (e) {}
+  }
+  if (localStorage.getItem("rr_chime") !== "off") chime();
+  renderActivity();
+}
+function chime() {
+  try {
+    const ctx = chime.ctx || (chime.ctx = new (window.AudioContext || window.webkitAudioContext)());
+    [880, 1320].forEach((f, i) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; o.connect(g); g.connect(ctx.destination);
+      const t = ctx.currentTime + i * 0.12; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.15, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25); o.start(t); o.stop(t + 0.3); });
+  } catch (e) {}
+}
+function renderActivity() {
+  const el = $("#activity");
+  if (!el) return;
+  const ago = (t) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : Math.round(s / 3600) + " h ago"; };
+  const perm = "Notification" in window ? Notification.permission : "unsupported";
+  el.innerHTML = `<div class="row" style="justify-content:space-between"><h2 style="margin:0">Latest activity</h2>
+      <div class="row">${perm === "default" ? `<button class="small primary" id="nperm">🔔 Turn on Windows notifications</button>` : perm === "denied" ? `<span class="sub">Windows notifications are blocked for this window</span>` : perm === "granted" ? `<span class="sub">🔔 Windows notifications on</span>` : ""}
+      <select id="nmode" style="width:auto"><option value="all">Tell me: everything</option><option value="finished">Tell me: only when someone finishes</option><option value="off">Tell me: nothing</option></select></div></div>
+    ${ACT.items.length ? `<div class="acts">${ACT.items.slice(0, 8).map((x) => `<div class="act ${x.kind}"><span>${esc(x.text)}</span><span class="sub">${ago(x.at)}</span></div>`).join("")}</div>` : `<div class="sub" style="margin-top:8px">Nothing yet today. When people join, start or finish, it shows here and pops up on your PC.</div>`}`;
+  $("#nmode").value = notifyMode();
+  $("#nmode").onchange = () => { localStorage.setItem("rr_notify", $("#nmode").value); toast("Saved"); };
+  if ($("#nperm")) $("#nperm").onclick = async () => { try { await Notification.requestPermission(); } catch (e) {} renderActivity();
+    if (Notification.permission === "granted") new Notification("Ranking Room", { body: "Notifications are on. You'll see one when someone votes." }); };
+}
+window.addEventListener("focus", () => { ACT.unseen = 0; document.title = "Ranking Room · Organizer"; });
+pollActivity(); setInterval(pollActivity, 6000);
+
 // ------------------------------------------------------------------ thumbnails (made in this browser from each clip)
 const THUMBS = { running: false, done: 0, total: 0 };
 async function makeThumbs() {
@@ -122,12 +169,22 @@ async function home(soft) {
         : `<b>${t.state === "error" ? "The public link has a problem" : "Starting your public link…"}</b> <span class="sub">${esc(t.error || "takes 5–20 seconds; your PC needs internet")}</span>`}</div>
       ${st.group && st.group.url ? `<button class="small primary" id="cp">Copy message + link</button>` : ""}<button class="small ghost" onclick="go('participants')">Invite people</button></div>
     ${comps.length ? `<div class="grid g3" style="margin-top:18px">${comps.map(compCard).join("")}</div>
-      <div class="statline">${c.participants} invited · ${c.registered} joined · ${live} live · ${c.submitted} brackets submitted${c.active_now ? ` · <b style="color:var(--ok)">${c.active_now} voting now</b>` : ""}</div>`
+      <div class="statline">${c.participants} invited · ${c.registered} joined · ${live} live · ${c.submitted} brackets submitted${c.active_now ? ` · <b style="color:var(--ok)">${c.active_now} voting now</b>` : ""}
+        ${live || comps.some((x) => x.status === "closed") ? ` · <a href="#" id="hrep">📋 Copy all results so far</a>` : ""}</div>
+      <div id="hprob"></div>
+      <div class="panel" id="activity" style="margin-top:14px"></div>`
       : `<div class="welcome"><h2>Make your first competition</h2>
         <ol><li><b>Name it</b></li><li><b>Write the bracket</b> — paste it like <code>M1: Abby vs Jess</code>, or just list the names</li>
         <li><b>Add each competitor's videos</b> — one at a time, with stats</li><li><b>Publish</b> and send people their links</li></ol>
         <button class="primary big" id="newc2">+ New competition</button></div>`}`;
   if ($("#cp")) $("#cp").onclick = () => copy(st.group.message, "Message + link copied — paste it anywhere");
+  if ($("#hrep")) $("#hrep").onclick = (ev) => { ev.preventDefault(); copyReport(0); };
+  if ($("#hprob")) api("/api/media/problems").then((d) => {
+    const bad = d.items.filter((x) => x.reports || x.issues.length);
+    if (!bad.length || !$("#hprob")) return;
+    $("#hprob").innerHTML = `<div class="banner" style="margin-top:14px;cursor:pointer" onclick="go('library')">⚠ ${bad.length} video${bad.length === 1 ? "" : "s"} may not play for everyone (${esc(bad.slice(0, 4).map((x) => x.who[0] || x.media.name).join(", "))}${bad.length > 4 ? "…" : ""}). <u>See which and how to fix →</u></div>`;
+  }).catch(() => {});
+  renderActivity();
   $("#newc").onclick = newComp;
   if ($("#newc2")) $("#newc2").onclick = newComp;
 }
@@ -162,6 +219,184 @@ async function newComp() {
 
 // ------------------------------------------------------------------ LIBRARY
 function refresh() { if (S.page === "comp" && S.comp) compEditor(S.comp.id, true); else if (S.page === "library") library(); else route(); }
+// ------------------------------------------------------------------ profile pictures
+// Pick a competitor's picture: from a moment in one of their videos (the app suggests the clearest frames), or
+// upload one. Then drag/zoom to frame the face, optional "enhance", saved as a square picture.
+function avatarPicker(e, onSaved) {
+  const vids = (e.media || []).filter((m) => m.kind === "video" && m.playable !== 0);
+  const ov = document.createElement("div"); ov.className = "avov"; document.body.appendChild(ov);
+  const close = () => { ov.querySelectorAll("video").forEach((v) => { v.pause(); v.removeAttribute("src"); }); ov.remove(); };
+  const st = { img: null, zoom: 1, x: 0, y: 0, enhance: true };
+  ov.innerHTML = `<div class="avbox"><div class="row"><h2 class="grow" style="margin:0">Profile picture · ${esc(e.name)}</h2><button class="small ghost" id="avx">✕</button></div>
+    <div class="avcols"><div class="avleft">
+      <div class="seg2" style="margin:10px 0"><button data-av="v" class="on">From their videos</button><button data-av="u">Upload a picture</button></div>
+      <div id="avsrc"></div></div>
+      <div class="avright"><div class="sub" style="margin-bottom:6px">Drag to move · slider to zoom</div>
+        <canvas id="avc" width="320" height="320"></canvas>
+        <input type="range" id="avz" min="1" max="4" step="0.01" value="1">
+        <label class="opt" style="margin:6px 0"><input type="checkbox" id="ave" checked><div><b>Enhance</b><span>A little brighter, sharper and more colourful</span></div></label>
+        <div class="row"><span class="grow"></span>${e.avatar_url ? `<button class="ghost small" id="avdel">Remove picture</button>` : ""}<button class="primary" id="avsave" disabled>Save picture</button></div></div></div></div>`;
+  const cv = ov.querySelector("#avc"), cx = cv.getContext("2d");
+  const draw = (target = cv, size = 320) => {
+    const c = target.getContext("2d");
+    c.fillStyle = "#111"; c.fillRect(0, 0, size, size);
+    if (!st.img) return;
+    const iw = st.img.width || st.img.videoWidth, ih = st.img.height || st.img.videoHeight;
+    const base = size / Math.min(iw, ih), k = base * st.zoom;
+    c.filter = st.enhance ? "contrast(1.08) saturate(1.15) brightness(1.04)" : "none";
+    c.drawImage(st.img, size / 2 - (iw * k) / 2 + st.x * size, size / 2 - (ih * k) / 2 + st.y * size, iw * k, ih * k);
+    c.filter = "none";
+    if (st.enhance && size > 320) sharpen(c, size);
+    if (target === cv) {   // round guide: how it looks as a profile picture
+      c.save(); c.fillStyle = "rgba(0,0,0,.45)"; c.beginPath(); c.rect(0, 0, size, size); c.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2, true); c.fill("evenodd"); c.restore();
+    }
+  };
+  const setImg = (img) => { st.img = img; st.zoom = 1; st.x = 0; st.y = 0; ov.querySelector("#avz").value = 1; ov.querySelector("#avsave").disabled = false; draw(); };
+  // drag + zoom
+  let drag = null;
+  cv.onpointerdown = (ev) => { drag = { x: ev.clientX, y: ev.clientY, sx: st.x, sy: st.y }; cv.setPointerCapture(ev.pointerId); };
+  cv.onpointermove = (ev) => { if (!drag) return; st.x = drag.sx + (ev.clientX - drag.x) / 320; st.y = drag.sy + (ev.clientY - drag.y) / 320; draw(); };
+  cv.onpointerup = () => (drag = null);
+  cv.onwheel = (ev) => { ev.preventDefault(); st.zoom = Math.min(4, Math.max(1, st.zoom * (ev.deltaY < 0 ? 1.08 : 0.93))); ov.querySelector("#avz").value = st.zoom; draw(); };
+  ov.querySelector("#avz").oninput = (ev) => { st.zoom = +ev.target.value; draw(); };
+  ov.querySelector("#ave").onchange = (ev) => { st.enhance = ev.target.checked; draw(); };
+  ov.querySelector("#avx").onclick = close;
+  ov.onclick = (ev) => { if (ev.target === ov) close(); };
+  if (ov.querySelector("#avdel")) ov.querySelector("#avdel").onclick = () => guard(async () => { await api(`/api/entries/${e.id}/avatar`, { method: "DELETE" }); close(); toast("Picture removed"); onSaved && onSaved(); });
+  ov.querySelector("#avsave").onclick = () => guard(async () => {
+    const out = document.createElement("canvas"); out.width = out.height = 640; draw(out, 640);
+    const blob = await new Promise((ok) => out.toBlob(ok, "image/jpeg", 0.9));
+    const res = await api(`/api/entries/${e.id}/avatar`, { method: "POST", raw: blob });
+    close(); toast("Profile picture saved ✓"); onSaved && onSaved(res);
+  });
+  const showVideos = () => {
+    const src = ov.querySelector("#avsrc");
+    if (!vids.length) { src.innerHTML = `<div class="sub">No videos yet. Upload a picture instead.</div>`; return; }
+    src.innerHTML = `${vids.length > 1 ? `<select id="avv">${vids.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join("")}</select>` : ""}
+      <div class="sub" id="avst" style="margin:8px 0">Finding the clearest moments…</div><div class="avframes" id="avf"></div>
+      <h3>OR PICK ANY MOMENT</h3><video id="avvid" muted playsinline preload="auto" style="width:100%;max-height:220px;background:#000;border-radius:10px"></video>
+      <div class="row"><input type="range" id="avt" min="0" max="1000" value="0" style="flex:1"><button class="small" id="avuse">Use this moment</button></div>`;
+    const load = async (m) => {
+      ov.querySelector("#avf").innerHTML = ""; ov.querySelector("#avst").textContent = "Finding the clearest moments…";
+      const { url } = await MegaClip.load(m, `/v/${m.id}`);
+      const v = ov.querySelector("#avvid"); v.src = url;
+      await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = () => no(new Error("This video doesn't play here")); });
+      ov.querySelector("#avt").oninput = (ev) => { v.currentTime = (ev.target.value / 1000) * v.duration; };
+      ov.querySelector("#avuse").onclick = () => { const c = document.createElement("canvas"); c.width = v.videoWidth; c.height = v.videoHeight; c.getContext("2d").drawImage(v, 0, 0); setImg(c); };
+      const frames = await bestFrames(url, 6, (n, t) => { const el = ov.querySelector("#avst"); if (el) el.textContent = `Finding the clearest moments… ${n}/${t}`; });
+      if (!ov.isConnected || !ov.querySelector("#avf")) return;
+      ov.querySelector("#avst").textContent = frames.length ? "The clearest moments. Click one, then frame the face on the right." : "Couldn't read frames from this video.";
+      ov.querySelector("#avf").innerHTML = "";
+      frames.forEach((f, k) => { f.canvas.className = "avfr"; f.canvas.onclick = () => { ov.querySelectorAll(".avfr").forEach((x) => x.classList.remove("on")); f.canvas.classList.add("on"); setImg(f.canvas); if (f.face) { st.zoom = f.face.zoom; st.x = f.face.x; st.y = f.face.y; ov.querySelector("#avz").value = st.zoom; draw(); } };
+        ov.querySelector("#avf").appendChild(f.canvas); if (k === 0) f.canvas.click(); });
+    };
+    const sel = ov.querySelector("#avv");
+    const fail = (x) => { const el = ov.querySelector("#avst"); if (el) el.textContent = x.message; };
+    if (sel) sel.onchange = () => load(vids.find((m) => m.id === +sel.value)).catch(fail);
+    load(vids[0]).catch(fail);
+  };
+  const showUpload = () => {
+    ov.querySelector("#avsrc").innerHTML = `<div class="drop" id="avdrop">Drop a picture here, or <a id="avpick">choose one</a><input type="file" id="avfile" accept="image/*" class="hidden"></div>`;
+    const take = (f) => { if (!f) return; const img = new Image(); img.onload = () => setImg(img); img.onerror = () => toast("That picture couldn't be read"); img.src = URL.createObjectURL(f); };
+    ov.querySelector("#avpick").onclick = () => ov.querySelector("#avfile").click();
+    ov.querySelector("#avfile").onchange = (ev) => take(ev.target.files[0]);
+    const d = ov.querySelector("#avdrop");
+    d.ondragover = (ev) => { ev.preventDefault(); d.classList.add("over"); };
+    d.ondragleave = () => d.classList.remove("over");
+    d.ondrop = (ev) => { ev.preventDefault(); d.classList.remove("over"); take(ev.dataTransfer.files[0]); };
+  };
+  ov.querySelectorAll("[data-av]").forEach((b) => (b.onclick = () => { ov.querySelectorAll("[data-av]").forEach((x) => x.classList.toggle("on", x === b)); b.dataset.av === "v" ? showVideos() : showUpload(); }));
+  vids.length ? showVideos() : (ov.querySelectorAll("[data-av]")[1].click());
+  draw();
+}
+// Sample a video at many moments and keep the sharpest, well-lit ones (and, where this browser can, ones with a face).
+async function bestFrames(url, keep, onProgress) {
+  const v = document.createElement("video"); v.muted = true; v.playsInline = true; v.preload = "auto"; v.src = url;
+  await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = () => no(new Error("This video doesn't play here")); setTimeout(() => no(new Error("This video took too long to load")), 30000); });
+  const d = v.duration || 1, N = Math.min(18, Math.max(6, Math.round(d)));
+  const fd = "FaceDetector" in window ? new FaceDetector({ fastMode: true, maxDetectedFaces: 1 }) : null;
+  const out = [];
+  for (let k = 0; k < N; k++) {
+    const t = d * (0.04 + (0.92 * k) / Math.max(1, N - 1));
+    await new Promise((ok) => { const to = setTimeout(ok, 4000); v.onseeked = () => { clearTimeout(to); ok(); }; v.currentTime = t; });
+    const w = v.videoWidth, h = v.videoHeight; if (!w) continue;
+    const c = document.createElement("canvas"); const kk = Math.min(1, 720 / Math.max(w, h)); c.width = Math.round(w * kk); c.height = Math.round(h * kk);
+    c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+    const q = frameQuality(c);
+    let face = null;
+    if (fd) { try { const f = (await fd.detect(c))[0]; if (f) { const b = f.boundingBox, side = Math.min(c.width, c.height);
+      face = { zoom: Math.min(4, Math.max(1, side / (b.width * 2.2))), x: (c.width / 2 - (b.x + b.width / 2)) / side * Math.min(4, Math.max(1, side / (b.width * 2.2))), y: (c.height / 2 - (b.y + b.height / 2)) / side * Math.min(4, Math.max(1, side / (b.width * 2.2))) }; } } catch (x) {} }
+    out.push({ canvas: c, score: q + (face ? 1e6 : 0), face });
+    onProgress && onProgress(k + 1, N);
+  }
+  v.removeAttribute("src"); v.load();
+  out.sort((a, b) => b.score - a.score);
+  // spread the picks out: don't keep near-identical neighbours
+  return out.slice(0, keep);
+}
+function frameQuality(c) {
+  // sharpness = variance of a Laplacian on a small grey copy; penalise frames that are too dark or blown out
+  const s = 160, k = s / Math.max(c.width, c.height), w = Math.max(8, Math.round(c.width * k)), h = Math.max(8, Math.round(c.height * k));
+  const t = document.createElement("canvas"); t.width = w; t.height = h; const x = t.getContext("2d"); x.drawImage(c, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w * h);
+  let mean = 0;
+  for (let i = 0; i < w * h; i++) { g[i] = 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]; mean += g[i]; }
+  mean /= w * h;
+  let sum = 0, sq = 0, n = 0;
+  for (let yy = 1; yy < h - 1; yy++) for (let xx = 1; xx < w - 1; xx++) {
+    const i = yy * w + xx, L = 4 * g[i] - g[i - 1] - g[i + 1] - g[i - w] - g[i + w];
+    sum += L; sq += L * L; n++;
+  }
+  const varL = sq / n - (sum / n) ** 2;
+  const light = mean < 45 ? mean / 45 : mean > 215 ? (255 - mean) / 40 : 1;
+  return varL * Math.max(0.05, light);
+}
+function sharpen(c, size) {
+  const img = c.getImageData(0, 0, size, size), d = img.data, src = new Uint8ClampedArray(d), w = size, a = 0.35;
+  for (let y = 1; y < size - 1; y++) for (let x = 1; x < w - 1; x++) for (let ch = 0; ch < 3; ch++) {
+    const i = (y * w + x) * 4 + ch;
+    d[i] = src[i] + a * (4 * src[i] - src[i - 4] - src[i + 4] - src[i - w * 4] - src[i + w * 4]);
+  }
+  c.putImageData(img, 0, 0);
+}
+
+// ------------------------------------------------------------------ video problems (formats phones can't play, reports from phones)
+const ISSUE = {
+  HEVC: ["Filmed in HEVC (iPhone “High Efficiency”)", "Many Android phones and some computers can't play it. Fix: re-save it as H.264 — e.g. export it again from CapCut / InShot / Photos, or on the iPhone set Settings → Camera → Formats → “Most Compatible” for future videos. Then replace it."],
+  ProRes: ["ProRes video", "Phones can't play ProRes. Export it again as MP4 (H.264)."],
+  unplayable: ["Didn't play in this PC's browser", "Export it again as MP4 (H.264)."],
+  huge: ["Very large file (over 300 MB)", "Long waits on phones. Trim it, or export it smaller (1080p is plenty)."],
+};
+async function renderProblems(run) {
+  const el = $("#vprob");
+  if (!el) return;
+  const d = await api("/api/media/problems");
+  const items = d.items;
+  el.innerHTML = `<div class="row" style="justify-content:space-between"><h2 style="margin:0">${items.length ? `⚠ ${items.length} video${items.length === 1 ? "" : "s"} may not play for everyone` : "Video check"}</h2>
+      <button class="small ${d.unchecked.length ? "primary" : "ghost"}" id="vchk">${d.unchecked.length ? `🩺 Check ${d.unchecked.length} video${d.unchecked.length === 1 ? "" : "s"} for phone problems` : "🩺 Check again"}</button></div>
+    <div class="sub" style="margin:6px 0 10px">${d.checked} of ${d.total} videos in your competitions checked. Voters' phones also report here when a video won't play or loads very slowly.</div>
+    ${items.map((x) => `<div class="li prob" style="margin-bottom:6px;align-items:flex-start">${x.media.thumb ? `<img src="${x.media.thumb}" alt="">` : `<div class="ph">!</div>`}
+      <div class="grow"><b>${esc(x.who.join(", ") || "—")} · ${esc(x.media.name)}</b>
+        <span>${x.media.mega ? "on Mega" : "saved on this PC"}${x.media.size ? ` · ${Math.round(x.media.size / 1e6)} MB` : ""}${x.media.codec ? ` · ${esc(x.media.codec)}` : ""}</span>
+        ${x.reports ? `<div class="sub" style="color:var(--warn)">${x.reports.people} voter${x.reports.people === 1 ? "" : "s"}: ${[x.reports.decode && `${x.reports.decode}× wouldn't play`, x.reports.load && `${x.reports.load}× couldn't load`, x.reports.slow && `${x.reports.slow}× very slow`].filter(Boolean).join(", ")} · ${Object.entries(x.reports.devices).map(([k, n]) => `${esc(k)} (${n})`).join(", ")}</div>` : ""}
+        ${x.issues.map((k) => `<div class="sub"><b>${ISSUE[k][0]}.</b> ${ISSUE[k][1]}</div>`).join("")}
+        ${!x.issues.length && x.reports && x.reports.decode ? `<div class="sub">Most likely the phone can't play this video's format. Export it again as MP4 (H.264) and replace it.</div>` : ""}
+        ${!x.issues.length && x.reports && !x.reports.decode ? `<div class="sub">Slow or failed loading. Long videos: keep the app's “Long Mega videos stream through this PC” setting on (Settings), or trim the video.</div>` : ""}
+      </div><button class="small ghost" data-pv="${x.media.id}">Preview</button></div>`).join("")}`;
+  $("#vchk").onclick = () => checkVideos(d.unchecked.length ? d.unchecked : null);
+  $$("[data-pv]", el).forEach((b) => (b.onclick = () => { const m = (S.mediaAll || []).find((y) => y.id === +b.dataset.pv); if (m) clipModal(m); }));
+}
+async function checkVideos(ids) {
+  if (!ids) { const d = await api("/api/media/problems"); ids = d.items.map((x) => x.media.id).concat(d.unchecked); const all = await api("/api/media"); ids = all.filter((m) => m.kind === "video").map((m) => m.id); }
+  const bt = $("#vchk"); let n = 0;
+  for (const id of ids) {
+    n++; if (bt) { bt.disabled = true; bt.innerHTML = `<span class="spin"></span> Checking ${n}/${ids.length}…`; }
+    await api(`/api/media/${id}/check`, { method: "POST", body: {} }).catch(() => {});
+  }
+  toast(`Checked ${ids.length} video${ids.length === 1 ? "" : "s"}`);
+  renderProblems();
+}
+
 async function library() {
   const [sources, entries, media] = await Promise.all([api("/api/sources"), api("/api/entries"), api("/api/media")]);
   S.entriesAll = entries; S.mediaAll = media;
@@ -180,6 +415,7 @@ async function library() {
           <button class="small ghost" data-sync="${s.id}">Refresh from Mega</button><button class="small ghost" data-delsrc="${s.id}">Remove</button></div>`).join("") || `<div class="sub" style="margin-bottom:8px">No Mega folders yet.</div>`}</div>
         <button class="small ghost" id="addmega" style="margin-top:6px">+ Add a Mega folder</button></div>
     </div>
+    <div class="panel" id="vprob" style="margin-top:16px"></div>
     <div class="row" style="margin:22px 0 12px">
       <div class="seg2"><button data-lt="entries" class="${lt === "entries" ? "on" : ""}">Competitors (${entries.length})</button><button data-lt="videos" class="${lt === "videos" ? "on" : ""}">All videos (${media.length})</button></div>
       <input id="lq" placeholder="Search" style="max-width:280px">
@@ -194,6 +430,7 @@ async function library() {
   paintThumbProgress();
   $("#addv").onclick = () => addVideos({});
   $("#addmega").onclick = () => addVideos({ tab: "mega" });
+  renderProblems();
   $$("[data-lt]").forEach((b) => (b.onclick = () => { S.libTab = b.dataset.lt; S.selMode = false; library(); }));
   $$("[data-sync]").forEach((b) => (b.onclick = () => guard(async () => { b.innerHTML = `<span class="spin"></span>`; const r = await api(`/api/sources/${b.dataset.sync}/sync`, { method: "POST" });
     toast(`${r.files} videos · ${r.new_media} new · ${r.new_entries} new competitors`); library(); makeThumbs(); })));
@@ -378,8 +615,11 @@ async function uploadFiles(list, opt = {}) {
   if (opt.onAll) opt.onAll(ok);
   else if (S.page === "library" || S.page === "comp") refresh();
 }
+function picOf(e) {
+  return e.avatar_url || ((e.media || []).find((m) => m.id === e.thumb_media_id && m.thumb) || (e.media || []).find((m) => m.thumb) || {}).thumb;
+}
 function entryCard(e) {
-  const th = (e.media.find((m) => m.id === e.thumb_media_id && m.thumb) || e.media.find((m) => m.thumb) || {}).thumb;
+  const th = picOf(e);
   return `<div class="ecard" data-e="${e.id}"><div class="th">${th ? `<img src="${th}" loading="lazy" alt="">` : `<div class="ini">${esc(ini(e.name))}</div>`}
     <span class="cnt">${e.media.length} video${e.media.length === 1 ? "" : "s"}</span></div>
     <div class="bd"><b>${esc(e.name)}</b><span>${e.kind === "play" && e.parent_name ? "Play · " + esc(e.parent_name) : "Competitor"}${e.used_in ? ` · in ${e.used_in} comp.` : ""}</span></div></div>`;
@@ -431,6 +671,7 @@ async function entryModal(id) {
     <div id="e-parent-row" class="${e.kind === "play" ? "" : "hidden"}"><h3>BELONGS TO (optional)</h3><select id="e-parent"><option value="">—</option>${parents.map((p) => `<option value="${p.id}" ${p.id === e.parent_entry_id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>
     <h3>DESCRIPTION (optional, shown under the name)</h3><textarea id="e-desc" rows="2" maxlength="300">${esc(e.description)}</textarea>
     <h3>STATISTICS (optional · e.g. Points 28.4)</h3><div id="kv">${kv.map(([k, v]) => kvRow(k, v)).join("")}</div><button class="small ghost" id="kvadd">+ Add a statistic</button>
+    ${id ? `<h3>PROFILE PICTURE</h3><div class="avbtn" id="e-av">${picOf(e) ? `<img class="avi" src="${picOf(e)}" alt="">` : `<div class="avi">${esc(ini(e.name))}</div>`}<button class="small ghost">${e.avatar_url ? "Change picture" : "Choose a picture"}</button></div>` : ""}
     ${id ? `<h3>VIDEOS (${e.media.length}) · click to preview · ★ = cover picture</h3>
       <div class="clips" id="eclips">${e.media.map((m) => clipHTML(m, { badge: m.id === e.thumb_media_id ? "★ cover" : "" })).join("") || `<div class="sub">No videos yet. Text-only competitors work too.</div>`}</div>
       <div class="row" style="margin-top:10px"><button class="small" id="upl">+ Upload videos from this PC</button><input type="file" id="efiles" multiple class="hidden" accept="video/mp4,video/quicktime,video/webm,image/*">
@@ -438,6 +679,10 @@ async function entryModal(id) {
     <div class="foot">${id ? `<button class="danger" id="e-del">Delete competitor</button><button class="ghost" id="e-hide">${e.active ? "Hide" : "Show"}</button><span class="grow"></span>` : ""}
       <button class="ghost" onclick="closeModal()">Cancel</button><button class="primary" id="e-save">Save</button></div>`);
   $("#e-kind").value = e.kind;
+  if ($("#e-av")) $("#e-av").onclick = () => avatarPicker(e, (res) => {
+    e.avatar_url = res ? res.avatar_url : null;
+    $("#e-av").innerHTML = `${picOf(e) ? `<img class="avi" src="${picOf(e)}" alt="">` : `<div class="avi">${esc(ini(e.name))}</div>`}<button class="small ghost">${e.avatar_url ? "Change picture" : "Choose a picture"}</button>`;
+  });
   $("#e-kind").onchange = () => $("#e-parent-row").classList.toggle("hidden", $("#e-kind").value !== "play");
   $("#kvadd").onclick = () => $("#kv").insertAdjacentHTML("beforeend", kvRow("", ""));
   $("#kv").onclick = (ev) => { if (ev.target.dataset.x) ev.target.closest(".kv").remove(); };
@@ -542,7 +787,7 @@ async function tabEntries() {
   const all = await api("/api/entries");
   S.entriesAll = all;
   const inIds = c.entries.map((e) => e.id);
-  const thumb = (e) => (e.media.find((m) => m.id === e.thumb_media_id && m.thumb) || e.media.find((m) => m.thumb) || {}).thumb;
+  const thumb = picOf;
   const item = (e, i, inside) => `<div class="li" draggable="${inside && draft}" data-e="${e.id}">${inside ? `<span class="seed">${i + 1}</span>` : ""}
     ${thumb(e) ? `<img src="${thumb(e)}" alt="">` : `<div class="ph">${esc(ini(e.name))}</div>`}
     <div class="grow"><b>${esc(e.name)}</b><span>${e.media.length} video${e.media.length === 1 ? "" : "s"}${e.kind === "play" && e.parent_name ? " · play by " + esc(e.parent_name) : ""}</span></div>
@@ -767,7 +1012,7 @@ const usedN = (e) => { const ids = e.media.map((m) => m.id); const al = (e.allow
 function tabPeople() {
   const c = S.comp, draft = c.status === "draft";
   const done = c.entries.filter((e) => e.media.length).length;
-  const th = (e) => (e.media.find((m) => m.id === e.thumb_media_id && m.thumb) || e.media.find((m) => m.thumb) || {}).thumb;
+  const th = picOf;
   $("#tab").innerHTML = !c.entries.length ? `<div class="empty">No competitors yet. Write the bracket first.<br><br><button class="primary" onclick="S.tab='bracket';compEditor(S.comp.id,true)">← Go to the bracket</button></div>` : `
     <div class="panel addbar"><div class="grow"><b>${done} of ${c.entries.length} competitors have videos</b>
       <div class="mini" style="margin-top:8px;max-width:420px"><i style="width:${Math.round((100 * done) / c.entries.length)}%"></i></div></div>
@@ -815,7 +1060,8 @@ async function personStep(i) {
   modal(`<div class="pstep" data-e="${e.id}">
     <div class="row"><span class="sub">Competitor ${i + 1} of ${n} · ${esc(c.name)}</span><span class="grow"></span><button class="small ghost" id="px">✕ Close</button></div>
     <div class="mini" style="margin:8px 0 16px"><i style="width:${Math.round((100 * (i + 1)) / n)}%"></i></div>
-    <input id="pname" class="pname" value="${nm}" maxlength="80" aria-label="Name">
+    <div class="row" style="gap:14px"><div class="avbtn" id="pav" title="Choose ${nm}'s profile picture">${picOf(e) ? `<img class="avi" src="${picOf(e)}" alt="">` : `<div class="avi">${esc(ini(e.name))}</div>`}<span class="sub">${e.avatar_url ? "Change<br>picture" : "Choose<br>picture"}</span></div>
+      <input id="pname" class="pname" value="${nm}" maxlength="80" aria-label="Name" style="flex:1"></div>
     <h3>VIDEOS FOR THIS COMPETITION (${used.length})</h3>
     <div class="clips" id="pclips">${used.map((m) => tile(m, true)).join("")}
       <div class="drop pdrop" id="pdrop"><b>+ Drop new videos here</b><span>or <a id="ppick">choose files</a></span><span style="font-size:11.5px">used only in this competition</span><input type="file" id="pfiles" multiple accept="video/mp4,video/quicktime,video/webm,image/*" class="hidden"></div></div>
@@ -849,6 +1095,10 @@ async function personStep(i) {
     personStep(j);
   });
   $("#pnext").onclick = () => goTo(i + 1);
+  $("#pav").onclick = () => avatarPicker(e, (res) => {
+    e.avatar_url = res ? res.avatar_url : null;
+    $("#pav").innerHTML = `${picOf(e) ? `<img class="avi" src="${picOf(e)}" alt="">` : `<div class="avi">${esc(ini(e.name))}</div>`}<span class="sub">${e.avatar_url ? "Change<br>picture" : "Choose<br>picture"}</span>`;
+  });
   $("#pback").onclick = () => goTo(i - 1);
   $("#px").onclick = () => guard(async () => { await saveThis(); closeModal(); compEditor(c.id, true); });
   const reopen = () => guard(async () => { await saveThis(); personStep(i); });
@@ -1015,7 +1265,9 @@ async function results(cid) {
   const maxC = Math.max(1, ...r.champions.map((x) => x.votes));
   $("#main").innerHTML = `<div class="head"><div><h1>Results</h1><div class="sub">Live: updates as people vote.</div></div>
     <div class="row"><select id="rc" style="width:auto;max-width:320px">${comps.map((c) => `<option value="${c.id}" ${c.id === cid ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
-      <button class="ghost" id="rcopy">Copy summary</button><a href="/api/results/${cid}/csv"><button class="primary">Export CSV</button></a></div></div>
+      <button class="primary" id="rall">📋 Copy everything so far</button><button class="ghost" id="rthis">Copy this competition</button>
+      <button class="ghost" id="rcopy">Copy summary</button><a href="/api/results/${cid}/csv"><button class="ghost">Export CSV</button></a></div></div>
+    <div class="sub" style="margin:-6px 0 12px">"Copy everything so far" copies every competition — round-by-round votes, winners, and each person's picks — ready to paste into your document.</div>
     <div class="grid g4"><div class="tile"><b>${r.completion}%</b><span>completion</span></div><div class="tile"><b>${r.submitted}</b><span>submitted</span></div>
       <div class="tile"><b>${r.rows.filter((x) => x.state === "in_progress").length}</b><span>in progress</span></div><div class="tile"><b>${r.rows.filter((x) => x.state === "not_started").length}</b><span>not started</span></div></div>
     <div class="two" style="margin-top:16px">
@@ -1029,6 +1281,8 @@ async function results(cid) {
         <td>${esc(x.champion_name || "")}</td><td class="sub">${x.submitted_at ? new Date(x.submitted_at * 1000).toLocaleString() : ""}</td>
         <td>${x.state !== "not_started" ? `<button class="small ghost" data-pb="${x.participant_id}">View bracket</button>` : ""}</td></tr>`).join("")}</table></div>`;
   $("#rc").onchange = () => go(`results/${$("#rc").value}`);
+  $("#rall").onclick = () => copyReport(0);
+  $("#rthis").onclick = () => copyReport(cid);
   $("#rcopy").onclick = () => copy(`🏆 ${r.competition.name}\n${r.submitted} of ${r.total} submitted (${r.completion}%)\n\nChampions picked:\n` +
     r.champions.map((x, i) => `${i + 1}. ${x.name} — ${x.votes} (${Math.round((100 * x.votes) / Math.max(1, r.submitted))}%)`).join("\n"), "Summary copied");
   $$("[data-pb]").forEach((b) => (b.onclick = async () => {
@@ -1041,6 +1295,12 @@ async function results(cid) {
       <div class="foot"><button class="ghost" id="cpb">Copy as text</button><button class="primary" onclick="closeModal()">Close</button></div>`);
     $("#cpb").onclick = () => copy(text, "Bracket copied");
   }));
+}
+
+async function copyReport(cid) {
+  const res = await fetch(`/api/report${cid ? "?cid=" + cid : ""}`);
+  const text = await res.text();
+  copy(text, cid ? "Competition copied — paste it into your document" : "Everything copied — paste it into your document");
 }
 
 // ------------------------------------------------------------------ SETTINGS
@@ -1064,8 +1324,14 @@ async function settings() {
     <div class="panel"><h2>Public link</h2><p class="note">Made by Cloudflare's free “quick tunnel” (no account). If it keeps failing on your network, try the alternative connection type.</p>
       <select id="proto" style="max-width:260px"><option value="">Automatic (recommended)</option><option value="http2">Alternative (http2)</option></select>
       <div class="row" style="margin-top:10px"><button class="ghost" id="protos">Save &amp; restart link</button></div>
+      <h3>LONG MEGA VIDEOS</h3>
+      <select id="mmode" style="max-width:420px"><option value="auto">Stream big ones (over 15 MB) through this PC — start fast (recommended)</option>
+        <option value="pc">Stream all Mega videos through this PC</option><option value="phone">Phones download them whole from Mega (saves this PC's internet)</option></select>
+      <p class="note" style="margin-top:6px">Streaming reads just the part being watched from Mega and passes it on. Nothing is saved on this PC.</p>
       <h3>HELP</h3><div class="row"><button class="ghost" id="logs">Open logs folder</button></div></div></div>`;
   $("#proto").value = s.tunnel_protocol || "";
+  $("#mmode").value = s.mega_mode || "auto";
+  $("#mmode").onchange = () => guard(async () => { await api("/api/settings", { method: "PUT", body: { mega_mode: $("#mmode").value } }); toast("Saved. Voters get it on their next matchup."); });
   $("#sns").onclick = () => guard(async () => { await api(`/api/seasons/${cur.id}`, { method: "PUT", body: { name: $("#sn").value } }); toast("Renamed"); poll(); });
   $("#age").onchange = () => guard(async () => { await api(`/api/seasons/${cur.id}`, { method: "PUT", body: { age_gate: $("#age").checked } }); toast("Saved"); });
   $("#ns").onclick = () => { modal(`<h2>Start a new season</h2><p class="note">This archives the current season and closes its live competitions. Nothing is deleted.</p><input id="nsn" value="${new Date().getFullYear() + (cur.name == new Date().getFullYear() ? 1 : 0)}"><div class="foot"><button class="ghost" onclick="closeModal()">Cancel</button><button class="primary" id="nsgo">Start season</button></div>`);

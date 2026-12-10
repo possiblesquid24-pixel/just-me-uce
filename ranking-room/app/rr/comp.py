@@ -150,7 +150,12 @@ def media_public(mid):
         return None
     d = dict(id=m["id"], kind=m["kind"], w=m["width"], h=m["height"], thumb=f"/t/{m['id']}.jpg" if m["thumb"] else None)
     if m["mega_handle"] and m["mega_key"]:
-        d["mega"] = dict(h=m["mega_handle"], k=m["mega_key"], n=m["mega_folder"])
+        # 1.4: big Mega clips stream through the PC (start in seconds, nothing stored); small ones the phone
+        # downloads straight from Mega. Setting "mega_mode": auto | pc | phone.
+        mode = db.setting("mega_mode") or "auto"
+        big = (m["size_bytes"] or 0) > int(db.setting("mega_stream_mb") or 15) * 1_000_000
+        if mode == "phone" or (mode == "auto" and not big):
+            d["mega"] = dict(h=m["mega_handle"], k=m["mega_key"], n=m["mega_folder"])
     d["src"] = f"/v/{m['id']}"     # served by the PC (local file, or the Mega fallback)
     return d
 

@@ -1,3 +1,39 @@
+# Test report — BCD Official Ranking Room 1.4
+
+## 1.4 — copy everything, notifications, profile pictures, sound, video loading fixes
+
+**New end-to-end test (29 checks, all pass), clicked through the real screens with emulated phones.**
+- Profile pictures: the picker suggested 6 clear moments from BK's video; one was framed (zoom + drag) and saved.
+  Maddie's was uploaded instead. Both showed on the organizer cards, next to the names on voters' cards, and on the
+  champion screen.
+- Notifications: Windows notifications (recorded in the test) when Alex joined, started voting and finished
+  Thiccest; "Latest activity" listed them. With "only when someone finishes", a new person joining didn't notify.
+- Copy everything so far: one document with champion picks, round-by-round vote counts per match
+  (e.g. "M1: BK 1 · Maddie 1 → tie"), each person's picks round by round, finished and still voting.
+- Sound: videos start muted; the speaker button gives the first video sound; after it played through the sound moved
+  to the second; tapping a video switched to it; the next matchup started with sound without another tap; a phone
+  that blocks sound until a tap showed "Tap for sound", and one tap played it.
+- Video problems: Cadance's HEVC video was flagged by "Check videos" with the fix. On the iPhone it said "can't play
+  on this phone" and the pick still worked; the phone's report reached the organizer ("wouldn't play · iPhone").
+  The home page showed the warning. Good videos weren't flagged.
+
+**Mega streaming through the PC.** Mega's download servers are blocked from this test machine, so a stand-in served
+the file encrypted exactly as Mega does (AES-CTR). Byte ranges from the start, middle and end decrypted correctly,
+a full 100 MB vertical video played in Chromium about 1.5 seconds after it was requested, and nothing was saved to
+the PC. The phone-side Mega download now decrypts in 8 MB pieces (checked on a 21 MB file, identical bytes) and keeps
+at most 6 clips in memory instead of 24.
+
+**Upgrading from 1.3 keeps everything.** 1.3 data with votes was opened by 1.4: results and links identical;
+the database gained 3 columns and nothing was removed.
+
+**Everything older rerun on 1.4 (all pass):** 1.3 (group link, per-competition videos), 1.2, 1.1, 1.0 full journey,
+60 voters + security, triple threats on phones, bracket engine, bracket text reader (281 checks).
+
+**Not tested:** a real Mega folder (download servers blocked here), real phones, a real Windows PC (Windows
+notification pop-ups and the Edge app window), the live Cloudflare link.
+
+---
+
 # Test report — BCD Official Ranking Room 1.3
 
 ## 1.3 — one link for everyone, choosing videos per competition, faster video start

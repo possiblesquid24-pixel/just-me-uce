@@ -179,3 +179,57 @@ def download(handle, key_b64, folder=None, dest=None):
         f.write(dec.finalize())
     os.replace(tmp, dest)
     return dest
+
+
+# ---------------------------------------------------------------- streaming (1.4)
+# Mega files are AES-CTR encrypted, so any byte range can be decrypted on its own. The PC fetches just the bytes a
+# phone asks for and decrypts them on the fly: videos start in a second or two, nothing is stored on the PC.
+_urls = {}            # handle -> (download url, size, fetched at)
+_url_lock = threading.Lock()
+
+
+def download_url(handle, folder=None, fresh=False):
+    with _url_lock:
+        hit = _urls.get(handle)
+        if hit and not fresh and time.time() - hit[2] < 3600:
+            return hit[0], hit[1]
+    payload = {"a": "g", "g": 1, "ssl": 2}
+    payload["n" if folder else "p"] = handle
+    res = _api(payload, folder=folder)
+    if not res.get("g"):
+        raise MegaError("Mega did not give a download address (quota or removed file)")
+    with _url_lock:
+        _urls[handle] = (res["g"], int(res.get("s") or 0), time.time())
+    return res["g"], int(res.get("s") or 0)
+
+
+def stream_range(handle, key_b64, folder, start, end, chunk=1 << 16):
+    """Yield decrypted bytes start..end (inclusive) of a Mega file."""
+    aes, iv = file_key_parts(b64d(key_b64)[:32])
+    block = start // 16
+    skip = start - block * 16
+    ctr = iv[:8] + struct.pack(">Q", block)
+    Cipher, algorithms, modes = _aes()
+    dec = Cipher(algorithms.AES(aes), modes.CTR(ctr)).decryptor()
+    for attempt in range(2):
+        url, _ = download_url(handle, folder, fresh=attempt > 0)
+        try:
+            r = urllib.request.urlopen(f"{url}/{block * 16}-{end}", timeout=30)
+            break
+        except urllib.error.HTTPError as e:
+            if attempt or e.code not in (403, 404, 410, 509):
+                raise MegaError("Mega refused the download (%s)" % e.code)
+    with r:
+        while True:
+            data = r.read(chunk)
+            if not data:
+                break
+            out = dec.update(data)
+            if skip:
+                out, skip = out[skip:], max(0, skip - len(out))
+            if out:
+                yield out
+
+
+def size_of(handle, folder=None):
+    return download_url(handle, folder)[1]

@@ -134,6 +134,72 @@ def make_thumb_from_image(im, key):
     t.save(os.path.join(config.THUMBS, key + ".jpg"), "JPEG", quality=82)
 
 
+CODECS = [(b"hvc1", "HEVC"), (b"hev1", "HEVC"), (b"avc1", "H.264"), (b"avc3", "H.264"), (b"av01", "AV1"),
+          (b"vp09", "VP9"), (b"mp4v", "MPEG-4"), (b"apcn", "ProRes"), (b"apch", "ProRes"), (b"apcs", "ProRes")]
+
+
+def sniff_codec(head, tail=b""):
+    """Video codec from the file's own header boxes (no extra tools needed)."""
+    for blob in (head, tail):
+        for tag, name in CODECS:
+            if tag in blob:
+                return name
+    return "unknown"
+
+
+def check_media(m):
+    """Read just the start and end of a clip (local or Mega) and record its codec."""
+    N = 3_000_000
+    size = m["size_bytes"] or 0
+    if m["local_path"] and os.path.isfile(m["local_path"]):
+        size = os.path.getsize(m["local_path"])
+        with open(m["local_path"], "rb") as f:
+            head = f.read(N)
+            f.seek(max(0, size - N))
+            tail = f.read(N)
+    elif m["mega_handle"] and m["mega_key"]:
+        size = size or mega.size_of(m["mega_handle"], m["mega_folder"])
+        head = b"".join(mega.stream_range(m["mega_handle"], m["mega_key"], m["mega_folder"], 0, min(size, N) - 1))
+        tail = b"".join(mega.stream_range(m["mega_handle"], m["mega_key"], m["mega_folder"], max(0, size - N), size - 1)) if size > N else b""
+    else:
+        return None
+    codec = sniff_codec(head, tail)
+    db.x("UPDATE media SET codec=?, size_bytes=COALESCE(NULLIF(size_bytes,0),?) WHERE id=?", (codec, size, m["id"]))
+    return codec
+
+
+def avatar_url(e):
+    a = e["avatar"] if "avatar" in e.keys() else None
+    return f"/a/{e['id']}.jpg?v={a.split('_')[-1].split('.')[0]}" if a else None
+
+
+def save_avatar(eid, jpeg_bytes):
+    """Store a competitor's profile picture (square JPEG made in the dashboard). Keeps one file per competitor."""
+    from PIL import Image
+    im = Image.open(io.BytesIO(jpeg_bytes))
+    im = im.convert("RGB")
+    side = min(im.size)
+    if im.size[0] != im.size[1]:
+        l, t = (im.size[0] - side) // 2, (im.size[1] - side) // 2
+        im = im.crop((l, t, l + side, t + side))
+    if side > 640:
+        im = im.resize((640, 640), Image.LANCZOS)
+    name = f"av_{eid}_{int(time.time() * 1000)}.jpg"
+    im.save(os.path.join(config.THUMBS, name), "JPEG", quality=90)
+    old = db.q1("SELECT avatar FROM entries WHERE id=?", (eid,))
+    db.x("UPDATE entries SET avatar=?, updated_at=? WHERE id=?", (name, time.time(), eid))
+    remove_avatar_file(old["avatar"] if old else None)
+    return name
+
+
+def remove_avatar_file(name):
+    if name and name.startswith("av_"):
+        try:
+            os.remove(os.path.join(config.THUMBS, name))
+        except OSError:
+            pass
+
+
 def save_thumb(mid, jpeg_bytes, meta=None):
     """Thumbnail made by the organizer's browser from the clip's first second."""
     from PIL import Image
@@ -149,6 +215,7 @@ def media_view(m):
     return dict(id=m["id"], kind=m["kind"], name=m["name"], description=m["description"] or "", size=m["size_bytes"],
                 duration=m["duration_s"], w=m["width"], h=m["height"], status=m["status"], playable=m["playable"],
                 thumb=f"/t/{m['id']}.jpg" if m["thumb"] else None, local=bool(m["local_path"]),
+                codec=m["codec"] if "codec" in m.keys() else None,
                 mega=dict(h=m["mega_handle"], k=m["mega_key"], n=m["mega_folder"]) if m["mega_key"] else None)
 
 

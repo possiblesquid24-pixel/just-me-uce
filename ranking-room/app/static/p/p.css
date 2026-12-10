@@ -184,3 +184,9 @@ input{font-family:inherit}
 .card .loading.pct{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font-weight:800;font-size:15px}
 .card .loading.pct i{display:block;width:0;max-width:60%;height:6px;border-radius:6px;background:linear-gradient(90deg,var(--gold),#ff9f43);transition:width .25s;align-self:center;min-width:6px}
 .card .loading.buf{background:none}
+/* 1.4: sound, one video at a time */
+.ph .icon.snd.on{color:var(--gold)}
+.chip-snd{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:4;display:flex;align-items:center;gap:8px;
+  padding:10px 16px;border-radius:999px;background:rgba(0,0,0,.7);backdrop-filter:blur(8px);color:#fff;font-weight:700;font-size:14px}
+.chip-snd svg{width:18px;height:18px}
+.card .over .av{width:34px;height:34px;border-radius:50%;object-fit:cover;border:2px solid rgba(255,255,255,.85);margin-right:8px;vertical-align:middle;flex:none}

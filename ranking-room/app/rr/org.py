@@ -3,7 +3,7 @@ import hashlib, os, re, secrets, time, csv, io, json
 from fastapi import FastAPI, HTTPException, Request, Body, UploadFile, File, Form
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from . import db, comp, bracket as B, library, mega, tunnel, config, textbracket as TB, ai
+from . import db, comp, bracket as B, library, mega, tunnel, config, textbracket as TB, ai, report
 from .config import log
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -148,7 +148,31 @@ def entry_view(e, with_media=True):
         p = db.q1("SELECT name FROM entries WHERE id=?", (e["parent_entry_id"],))
         e["parent_name"] = p["name"] if p else None
     e["used_in"] = db.q1("SELECT COUNT(*) n FROM competition_entries WHERE entry_id=?", (e["id"],))["n"]
+    e["avatar_url"] = library.avatar_url(e)
     return e
+
+
+@app.post("/api/entries/{eid}/avatar")
+async def set_avatar(eid: int, request: Request):
+    if not db.q1("SELECT id FROM entries WHERE id=?", (eid,)):
+        raise HTTPException(404, "Competitor not found")
+    data = await request.body()
+    if not data or len(data) > 8_000_000:
+        raise HTTPException(400, "That picture couldn't be read")
+    try:
+        library.save_avatar(eid, data)
+    except Exception:
+        raise HTTPException(400, "That picture couldn't be read. Try a JPG or PNG.")
+    return entry_view(db.q1("SELECT * FROM entries WHERE id=?", (eid,)), with_media=False)
+
+
+@app.delete("/api/entries/{eid}/avatar")
+def del_avatar(eid: int):
+    e = db.q1("SELECT avatar FROM entries WHERE id=?", (eid,))
+    if e:
+        db.x("UPDATE entries SET avatar=NULL WHERE id=?", (eid,))
+        library.remove_avatar_file(e["avatar"])
+    return dict(ok=True)
 
 
 @app.get("/api/entries")
@@ -336,9 +360,19 @@ def delete_entry(eid: int):
     else:
         db.x("DELETE FROM entry_media WHERE entry_id=?", (eid,))
         db.x("DELETE FROM entries WHERE id=?", (eid,))
+        library.remove_avatar_file(e["avatar"] if e else None)
     for cid in drafts:
         comp.rebuild_bracket(cid)
     return dict(ok=True, drafts_updated=len(drafts))
+
+
+@app.get("/a/{eid}.jpg")
+def avatar_file(eid: int):
+    e = db.q1("SELECT avatar FROM entries WHERE id=?", (eid,))
+    p = os.path.join(config.THUMBS, e["avatar"]) if e and e["avatar"] else None
+    if not p or not os.path.isfile(p):
+        raise HTTPException(404)
+    return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=604800"})
 
 
 @app.get("/t/{mid}.jpg")
@@ -351,17 +385,24 @@ def thumb(mid: int):
 
 
 @app.get("/v/{mid}")
-def video(mid: int):
+def video(mid: int, request: Request):
     m = db.q1("SELECT * FROM media WHERE id=?", (mid,))
     if not m:
-        raise HTTPException(404)
-    path = m["local_path"] or (mega.download(m["mega_handle"], m["mega_key"], m["mega_folder"]) if m["mega_key"] else None)
-    if not path:
         raise HTTPException(404)
     ext = os.path.splitext(m["name"] or "")[1].lower()
     mt = "video/webm" if ext == ".webm" else "video/mp4"
     if m["kind"] == "image":
         mt = "image/jpeg"
+    path = m["local_path"]
+    if not path and m["mega_key"]:
+        cached = os.path.join(config.CACHE, "mega", f"{m['mega_handle']}.bin")
+        if os.path.isfile(cached) and os.path.getsize(cached) > 0:
+            path = cached
+        else:
+            from .part import _mega_stream
+            return _mega_stream(m, request, mt)
+    if not path:
+        raise HTTPException(404)
     return FileResponse(path, media_type=mt)
 
 
@@ -921,6 +962,82 @@ def participant_bracket(cid: int, pid: int):
                 submitted_at=run["submitted_at"] if run else None)
 
 
+@app.get("/api/media/problems")
+def media_problems():
+    """Clips that failed or were slow on voters' phones (last 3 days), plus clips whose format is known to cause trouble."""
+    used = db.q("""SELECT DISTINCT m.*, e.name AS who FROM competition_entries ce JOIN competitions c ON c.id=ce.competition_id
+                   JOIN entry_media em ON em.entry_id=ce.entry_id JOIN media m ON m.id=em.media_id JOIN entries e ON e.id=ce.entry_id
+                   WHERE c.status IN ('draft','published') AND m.status!='deleted' AND m.kind='video'""")
+    byid = {}
+    for m in used:
+        byid.setdefault(m["id"], dict(m=m, who=set()))["who"].add(m["who"])
+    reports = {}
+    for ev in db.q("SELECT detail, participant_id FROM events WHERE kind='clip_problem' AND at>?", (time.time() - 3 * 86400,)):
+        d = db.j(ev["detail"], {}) or {}
+        r = reports.setdefault(d.get("media"), dict(decode=0, load=0, slow=0, devices={}, people=set()))
+        r[d.get("what")] = r.get(d.get("what"), 0) + 1
+        r["people"].add(ev["participant_id"])
+        r["devices"][d.get("device") or "?"] = r["devices"].get(d.get("device") or "?", 0) + 1
+    out = []
+    for mid in set(byid) | set(k for k in reports if k):
+        x = byid.get(mid)
+        m = x["m"] if x else db.q1("SELECT * FROM media WHERE id=?", (mid,))
+        if not m:
+            continue
+        rep = reports.get(mid)
+        issues = []
+        if m["codec"] in ("HEVC", "ProRes"):
+            issues.append(m["codec"])
+        if m["playable"] == 0:
+            issues.append("unplayable")
+        if (m["size_bytes"] or 0) > 300_000_000:
+            issues.append("huge")
+        if not issues and not rep:
+            continue
+        who = sorted(x["who"]) if x else [r["name"] for r in db.q("SELECT e.name FROM entry_media em JOIN entries e ON e.id=em.entry_id WHERE em.media_id=?", (mid,))]
+        out.append(dict(media=library.media_view(m), who=who, issues=issues,
+                        reports=dict(decode=rep["decode"], load=rep["load"], slow=rep["slow"], people=len(rep["people"]),
+                                     devices=rep["devices"]) if rep else None))
+    out.sort(key=lambda r: -((r["reports"] or {}).get("people", 0) * 10 + len(r["issues"])))
+    unchecked = [mid for mid, x in byid.items() if not x["m"]["codec"]]
+    return dict(items=out, unchecked=unchecked, checked=len(byid) - len(unchecked), total=len(byid))
+
+
+@app.post("/api/media/{mid}/check")
+def media_check(mid: int):
+    m = db.q1("SELECT * FROM media WHERE id=?", (mid,))
+    if not m:
+        raise HTTPException(404)
+    try:
+        return dict(codec=library.check_media(m))
+    except Exception as e:
+        log.warning("check failed for %s: %s", mid, e)
+        return dict(codec=None, error="Couldn't read this clip right now")
+
+
+@app.get("/api/report")
+def report_all(cid: int = 0):
+    return PlainTextResponse(report.full_text(cid or None))
+
+
+@app.get("/api/activity")
+def activity(since: float = 0):
+    """Recent voter activity for the organizer's notifications: people joining, starting and submitting."""
+    rows = db.q("""SELECT e.id, e.at, e.kind, e.detail, p.name, p.label FROM events e LEFT JOIN participants p ON p.id=e.participant_id
+                   WHERE e.kind IN ('joined_group','registered','started','submitted') AND e.at>? AND (p.is_preview IS NULL OR p.is_preview=0)
+                   ORDER BY e.id DESC LIMIT 50""", (since,))
+    names = {r["id"]: r["name"] for r in db.q("SELECT id,name FROM competitions")}
+    out = []
+    for r in rows:
+        d = db.j(r["detail"], {}) or {}
+        who = r["name"] or r["label"] or "Someone"
+        cn = names.get(d.get("competition"), "")
+        text = {"joined_group": f"{who} joined with today's link", "registered": f"{who} opened their link",
+                "started": f"{who} started voting in {cn}", "submitted": f"{who} finished {cn} ✓"}[r["kind"]]
+        out.append(dict(id=r["id"], at=r["at"], kind=r["kind"], text=text))
+    return dict(now=time.time(), items=out)
+
+
 @app.get("/api/results/{cid}/csv")
 def results_csv(cid: int):
     c = comp.get(cid)
@@ -956,7 +1073,7 @@ def results_csv(cid: int):
 
 
 # ---------------------------------------------------------------- settings & backups
-SETTING_KEYS = ("invite_template", "backup_copy_dir", "tunnel_protocol")
+SETTING_KEYS = ("invite_template", "backup_copy_dir", "tunnel_protocol", "mega_mode")
 
 
 @app.get("/api/settings")

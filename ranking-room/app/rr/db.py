@@ -51,6 +51,11 @@ CREATE TABLE stats_counters(day TEXT, key TEXT, value INTEGER DEFAULT 0, PRIMARY
     """
 ALTER TABLE competitions ADD COLUMN bracket_text TEXT;
 """,
+    # 1.4: a chosen profile picture per competitor (file in data/thumbs)
+    """
+ALTER TABLE entries ADD COLUMN avatar TEXT;
+ALTER TABLE media ADD COLUMN codec TEXT;
+""",
 ]
 
 

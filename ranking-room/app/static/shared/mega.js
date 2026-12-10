@@ -8,7 +8,7 @@
   const API = "https://g.api.mega.co.nz/cs";
   const cache = new Map();          // media id -> Promise<{url, via}>
   const order = [];                 // for memory clean-up (keep the most recent clips)
-  const KEEP = 24;
+  const KEEP = 6;                   // phones have little memory: keep only the last few downloaded clips
   const stats = { mega_ok: 0, mega_fail: 0, fallback_ok: 0, fallback_fail: 0 };
   const prog = new Map();            // media id -> 0..1 while downloading
   const waiting = new Map();         // media id -> start function, for prefetches not started yet
@@ -65,13 +65,21 @@
         buf.set(value, got); got += value.length;
         prog.set(id, got / total);
       }
-      enc = buf.buffer.slice(0, got);
+      enc = got === buf.length ? buf.buffer : buf.buffer.slice(0, got);   // no extra copy when complete
     } else enc = await r.arrayBuffer();
     prog.set(id, 1);
     const { aes, ctr } = keyParts(b64(m.k));
     const key = await crypto.subtle.importKey("raw", aes, "AES-CTR", false, ["decrypt"]);
-    const dec = await crypto.subtle.decrypt({ name: "AES-CTR", counter: ctr, length: 64 }, key, enc);
-    return URL.createObjectURL(new Blob([dec], { type }));
+    // decrypt in 8 MB pieces so a phone never holds two full copies of a long clip at once
+    const parts = [], CH = 8 << 20, all = new Uint8Array(enc);
+    const cv = new DataView(ctr.buffer);
+    const base = cv.getUint32(12) + cv.getUint32(8) * 4294967296;
+    for (let off = 0; off < all.length; off += CH) {
+      const c = new Uint8Array(ctr); const n = base + off / 16; const d2 = new DataView(c.buffer);
+      d2.setUint32(8, Math.floor(n / 4294967296)); d2.setUint32(12, n >>> 0);
+      parts.push(await crypto.subtle.decrypt({ name: "AES-CTR", counter: c, length: 64 }, key, all.subarray(off, Math.min(all.length, off + CH))));
+    }
+    return URL.createObjectURL(new Blob(parts, { type }));
   }
   function typeFor(media) {
     if (media.kind === "image") return "image/jpeg";

@@ -2,9 +2,9 @@
 invitation code and can only read or change that person's data."""
 import os, re, time, threading, collections, secrets
 from fastapi import FastAPI, HTTPException, Request, Body
-from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from . import db, comp, bracket as B, config, mega
+from . import db, comp, bracket as B, config, mega, library
 from .config import log
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -139,6 +139,9 @@ def me(token: str, request: Request):
 def _comp_thumb(c):
     ids = B.entries_in(c["bracket"])[:1]
     for e in ids:
+        a = db.q1("SELECT id, avatar FROM entries WHERE id=?", (e,))
+        if a and a["avatar"]:
+            return library.avatar_url(a)
         m = db.q1("""SELECT m.id FROM entries e LEFT JOIN entry_media em ON em.entry_id=e.id LEFT JOIN media m ON m.id=COALESCE(e.thumb_media_id, em.media_id)
                      WHERE e.id=? AND m.thumb IS NOT NULL LIMIT 1""", (e,))
         if m:
@@ -243,7 +246,7 @@ def join(code: str, request: Request, body: dict = Body(...)):
 def _entry_public(c, eid, cache):
     if eid in cache:
         return cache[eid]
-    e = db.q1("SELECT id,name,description,thumb_media_id,kind FROM entries WHERE id=?", (eid,)) or dict(id=eid, name="?", description="")
+    e = db.q1("SELECT id,name,description,thumb_media_id,kind,avatar FROM entries WHERE id=?", (eid,)) or dict(id=eid, name="?", description="", avatar=None)
     stats = []
     if c["show_stats"] and c["stat_keys"]:
         vals = {r["key"]: r["value"] for r in db.q("SELECT key,value FROM entry_stats WHERE entry_id=? AND competition_id=0", (eid,))}
@@ -258,7 +261,9 @@ def _entry_public(c, eid, cache):
                   (SELECT COALESCE(?, 0) UNION SELECT media_id FROM entry_media WHERE entry_id=?) LIMIT 1""", (e.get("thumb_media_id"), eid))
     if tm:
         thumb = f"/t/{tm['id']}.jpg"
-    cache[eid] = dict(id=eid, name=e["name"], description=e.get("description") or "", stats=stats, notes=notes, thumb=thumb)
+    avatar = library.avatar_url(e) if e.get("avatar") else None
+    cache[eid] = dict(id=eid, name=e["name"], description=e.get("description") or "", stats=stats, notes=notes,
+                      thumb=avatar or thumb, avatar=avatar)
     return cache[eid]
 
 
@@ -332,10 +337,13 @@ def pick(token: str, cid: int, request: Request, body: dict = Body(...)):
     run = comp.run_for(p["id"], cid)
     _writable(p, c, run)
     ranking = [int(x) for x in body.get("ranking") or []]
+    first = not comp.active_picks(run["id"])
     try:
         cleared = comp.record_pick(c, run, str(body.get("match_id")), ranking, body.get("client_id"), body.get("decided_ms"))
     except ValueError as e:
         raise HTTPException(409, str(e))
+    if first and not p["is_preview"]:
+        db.event("started", p["id"], competition=cid)
     if body.get("decided_ms") is not None and int(body.get("decided_ms") or 0) < 400:
         db.event("fast_pick", p["id"], competition=cid, match=body.get("match_id"), ms=body.get("decided_ms"))
     out = state(p, c, comp.run_for(p["id"], cid))
@@ -380,6 +388,16 @@ def submit(token: str, cid: int, request: Request):
 
 
 # ---------------------------------------------------------------- media
+
+@app.get("/a/{eid}.jpg")
+def avatar_file(eid: int):
+    e = db.q1("SELECT avatar FROM entries WHERE id=?", (eid,))
+    p = os.path.join(config.THUMBS, e["avatar"]) if e and e["avatar"] else None
+    if not p or not os.path.isfile(p):
+        raise HTTPException(404)
+    return FileResponse(p, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=604800"})
+
+
 @app.get("/t/{mid}.jpg")
 def thumb(mid: int):
     m = db.q1("SELECT thumb FROM media WHERE id=?", (mid,))
@@ -400,22 +418,85 @@ def video(mid: int, request: Request, t: str = ""):
     if not m:
         raise HTTPException(404)
     path = m["local_path"]
-    if not path and m["mega_handle"]:
-        with _fallback_locks[mid]:
-            try:
-                path = mega.download(m["mega_handle"], m["mega_key"], m["mega_folder"])
-                db.count("fallback_served")
-            except Exception as e:
-                log.warning("mega fallback failed for %s: %s", mid, e)
-                raise HTTPException(502, "This clip could not be loaded from Mega right now.")
-    if not path or not os.path.isfile(path):
-        raise HTTPException(404)
     ext = os.path.splitext(m["name"] or "")[1].lower()
     mt = {"image": "image/jpeg"}.get(m["kind"]) or ("video/webm" if ext == ".webm" else "video/mp4")
+    if not path and m["mega_handle"]:
+        cached = os.path.join(config.CACHE, "mega", f"{m['mega_handle']}.bin")
+        if os.path.isfile(cached) and os.path.getsize(cached) > 0:
+            path = cached
+        else:
+            return _mega_stream(m, request, mt)
     if m["kind"] == "image":
         mt = {".png": "image/png", ".webp": "image/webp", ".gif": "image/gif"}.get(ext, "image/jpeg")
     db.count("local_served")
     return FileResponse(path, media_type=mt, headers={"Cache-Control": "private, max-age=86400"})
+
+
+def _mega_stream(m, request, mt):
+    """Stream a Mega clip through this PC: only the bytes the phone asks for, decrypted on the fly, nothing saved."""
+    try:
+        total = m["size_bytes"] or mega.size_of(m["mega_handle"], m["mega_folder"])
+    except Exception as e:
+        log.warning("mega stream failed for %s: %s", m["id"], e)
+        raise HTTPException(502, "This clip could not be loaded from Mega right now.")
+    if not total:
+        raise HTTPException(502, "This clip could not be loaded from Mega right now.")
+    rng = request.headers.get("range") or ""
+    mm = re.match(r"bytes=(\d*)-(\d*)", rng.strip())
+    start, end, status = 0, total - 1, 200
+    if mm and (mm.group(1) or mm.group(2)):
+        if mm.group(1):
+            start = int(mm.group(1))
+            end = min(int(mm.group(2)), total - 1) if mm.group(2) else total - 1
+        else:                                   # bytes=-N: the last N bytes
+            start = max(0, total - int(mm.group(2)))
+        status = 206
+        if start >= total or start > end:
+            return Response(status_code=416, headers={"Content-Range": f"bytes */{total}"})
+    gen = mega.stream_range(m["mega_handle"], m["mega_key"], m["mega_folder"], start, end)
+    try:
+        first = next(gen)                       # fail now (clean error) rather than mid-response
+    except StopIteration:
+        first = b""
+    except Exception as e:
+        log.warning("mega stream failed for %s: %s", m["id"], e)
+        raise HTTPException(502, "This clip could not be loaded from Mega right now.")
+
+    def body():
+        yield first
+        yield from gen
+    db.count("mega_streamed")
+    headers = {"Accept-Ranges": "bytes", "Content-Length": str(end - start + 1), "Cache-Control": "private, max-age=3600"}
+    if status == 206:
+        headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+    return StreamingResponse(body(), status_code=status, media_type=mt, headers=headers)
+
+
+def _device(ua):
+    ua = ua or ""
+    dev = "iPhone" if "iPhone" in ua else "iPad" if "iPad" in ua else "Android" if "Android" in ua else \
+          "Windows PC" if "Windows" in ua else "Mac" if "Macintosh" in ua else "other"
+    br = "Samsung Internet" if "SamsungBrowser" in ua else "Edge" if "Edg/" in ua else "Firefox" if ("Firefox" in ua or "FxiOS" in ua) else \
+         "Chrome" if ("Chrome" in ua or "CriOS" in ua) else "Safari" if "Safari" in ua else "browser"
+    return f"{dev} · {br}"
+
+
+@app.post("/api/i/{token}/clip_problem")
+def clip_problem(token: str, request: Request, body: dict = Body(...)):
+    """A clip failed or was very slow on this phone: tell the organizer which clip and on what kind of phone."""
+    p = participant(request, token)
+    limit("clip:" + token, 30, 600)
+    what = str(body.get("what") or "")[:20]
+    if what not in ("decode", "load", "slow"):
+        return {"ok": False}
+    try:
+        mid = int(body.get("media_id"))
+    except (TypeError, ValueError):
+        return {"ok": False}
+    if not p["is_preview"]:
+        db.event("clip_problem", p["id"], media=mid, what=what, code=str(body.get("code") or "")[:40],
+                 device=_device(request.headers.get("user-agent")))
+    return {"ok": True}
 
 
 @app.post("/api/i/{token}/telemetry")

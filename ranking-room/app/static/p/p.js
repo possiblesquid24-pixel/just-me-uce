@@ -181,7 +181,10 @@ function render(view, focus) {
   matchup();
 }
 
-function stopMedia() { document.querySelectorAll("video").forEach((v) => { try { v.pause(); v.removeAttribute("src"); v.load(); } catch (e) {} }); }
+function stopMedia() {
+  document.querySelectorAll("video").forEach((v) => { try { v.pause(); v.muted = true; v.removeAttribute("src"); v.load(); } catch (e) {} });
+  S.soundIdx = null; S.userPicked = false;
+}
 
 function layoutFor(m) {
   const narrow = innerWidth < 760;
@@ -203,6 +206,7 @@ function matchup() {
     <div class="ph">
       <button class="icon" id="home" aria-label="My competitions">${icon("back")}</button>
       <div class="t"><b>${esc(st.competition.name)}</b><span>${esc(m.round.toUpperCase())}${m.label && !/^R\d+M\d+$/.test(m.label) ? " · " + esc(m.label) : ""}${editing ? " · CHANGING A PICK" : ""}</span></div>
+      <button class="icon snd ${S.sound ? "on" : ""}" id="sndall" aria-label="Sound">${icon(S.sound ? "sound" : "mute")}</button>
       <button class="icon" id="brk" aria-label="My bracket">${icon("list")}</button>
     </div>
     <div class="prog"><span>${st.done + 1 > st.total ? st.total : st.done + (editing ? 0 : 1)} / ${st.total}</span><div class="bar"><i style="width:${pct}%"></i></div><span>${pct}%</span></div>
@@ -222,6 +226,7 @@ function matchup() {
   $("#home").onclick = () => go("");
   $("#brk").onclick = $("#brk2").onclick = () => go(`c=${st.competition.id}&view=review`);
   $("#undo").onclick = undo;
+  $("#sndall").onclick = toggleSoundAll;
   m.entrants.forEach((e, i) => mountMedia(e, i));
   document.querySelectorAll(".pickbtn").forEach((b) => (b.onclick = () => choose(+b.dataset.i)));
   if (m.entrants.length === 2 && !layout.includes("stack")) swipe($("#arena"));
@@ -244,12 +249,35 @@ function cardHTML(e, i, m, rankMode, editing) {
       ${e.media ? `${e.media.thumb ? `<img class="bgblur" src="${esc(e.media.thumb)}" alt=""><img class="poster" src="${esc(e.media.thumb)}" alt="">` : ""}<div class="loading">${e.media.thumb ? "" : "Loading…"}</div>`
         : `<div class="textonly"><div class="ini">${esc(ini)}</div>${e.description ? `<p>${esc(e.description)}</p>` : ""}</div>`}
       ${e.media && e.media.kind === "video" ? `<div class="ctl"><button data-a="snd" aria-label="Sound">${icon("mute")}</button><button data-a="fs" aria-label="Full screen">${icon("full")}</button></div>` : ""}
-      <div class="over"><div class="nm">${esc(e.name)}</div>${e.media && e.description ? `<div class="ds">${esc(e.description)}</div>` : ""}${stats ? `<div class="stats">${stats}</div>` : ""}</div>
+      <div class="over"><div class="nm">${e.avatar ? `<img class="av" src="${esc(e.avatar)}" alt="">` : ""}${esc(e.name)}</div>${e.media && e.description ? `<div class="ds">${esc(e.description)}</div>` : ""}${stats ? `<div class="stats">${stats}</div>` : ""}</div>
     </div>
     <button class="pickbtn" data-i="${i}" aria-label="Pick ${esc(e.name)}">${was ? "✓ YOUR PICK" : rankMode ? "CHOOSE" : "PICK"}</button>
   </div>`;
 }
 
+// ------------------------------------------------------------------ video players
+// Video elements are reused from one matchup to the next: once a phone has allowed sound on one (by a tap),
+// it stays allowed, so later matchups can start with sound without another tap.
+S.pool = S.pool || [];
+S.sound = localStorage.getItem("rr_sound") === "1";
+function poolVideo(i) {
+  let v = S.pool[i];
+  if (!v) {
+    v = document.createElement("video");
+    v.playsInline = true; v.loop = true; v.preload = "auto";
+    v.setAttribute("playsinline", ""); v.setAttribute("webkit-playsinline", "");
+    S.pool[i] = v;
+  }
+  ["onplaying", "onloadeddata", "onwaiting", "ontimeupdate", "onseeked", "onloadedmetadata", "onerror", "onclick", "onmouseenter"].forEach((k) => (v[k] = null));
+  v._loops = 0; v._last = 0; v._started = false; v._reported = false;
+  v.muted = true; v.setAttribute("muted", "");
+  return v;
+}
+function reportClip(e, what, code) {
+  if (!e.media || S.reported?.[e.media.id + what]) return;
+  (S.reported = S.reported || {})[e.media.id + what] = 1;
+  api("/clip_problem", { method: "POST", body: { media_id: e.media.id, what, code } }, { retry: false }).catch(() => {});
+}
 function mountMedia(e, i) {
   const box = $("#md" + i);
   if (!e.media) return;
@@ -271,34 +299,105 @@ function mountMedia(e, i) {
       S.watched[i] = 1e9;
       return;
     }
-    const v = document.createElement("video");
-    v.muted = true; v.loop = true; v.playsInline = true; v.autoplay = true; v.preload = "auto";
-    v.setAttribute("playsinline", ""); v.setAttribute("webkit-playsinline", ""); v.setAttribute("muted", "");
+    const v = poolVideo(i);
     v.src = url;
     box.prepend(v);
     const clearLd = () => { const l = box.querySelector(".loading"); if (l) l.remove(); };
-    v.addEventListener("playing", clearLd); v.addEventListener("loadeddata", clearLd);
-    v.addEventListener("waiting", () => { if (!box.querySelector(".loading")) box.insertAdjacentHTML("afterbegin", `<div class="loading buf"></div>`); });
-    const poster = box.querySelector(".poster"); v.addEventListener("playing", () => poster && poster.remove(), { once: true });
-    v.addEventListener("timeupdate", () => { S.watched[i] = Math.max(S.watched[i] || 0, v.currentTime + (v._loops || 0) * (v.duration || 0)); });
-    v.addEventListener("seeked", () => { if (v.currentTime < 0.3 && S.watched[i] > 0.5) v._loops = (v._loops || 0) + 1; });
-    v.addEventListener("loadedmetadata", () => { v._dur = v.duration; });
-    if (!box.querySelector(".bgblur")) v.addEventListener("loadeddata", () => blurFrom(v, box), { once: true });
+    const slow = setTimeout(() => { if (!v._started && box.isConnected) reportClip(e, "slow", stream ? "stream" : "mega"); }, 20000);
+    v.onloadeddata = () => { clearLd(); if (!box.querySelector(".bgblur")) blurFrom(v, box); };
+    v.onplaying = () => {
+      clearLd(); clearTimeout(slow);
+      const poster = box.querySelector(".poster"); if (poster) poster.remove();
+      if (!v._started) { v._started = true; if (S.sound && S.soundIdx == null) setSound(i, false); }   // the first video that's ready gets the sound
+    };
+    v.onwaiting = () => { if (!box.querySelector(".loading")) box.insertAdjacentHTML("afterbegin", `<div class="loading buf"></div>`); };
+    v.ontimeupdate = () => {
+      if (v.currentTime + 0.4 < v._last) onLoop(i);          // went round again
+      v._last = v.currentTime;
+      S.watched[i] = Math.max(S.watched[i] || 0, v.currentTime + (v._loops || 0) * (v.duration || 0));
+    };
+    v.onloadedmetadata = () => { v._dur = v.duration; };
     const p = v.play();
     if (p && p.catch) p.catch(() => showBigPlay(box, v));
-    v.onclick = () => (v.paused ? v.play() : v.pause());
-    v.onerror = () => { box.insertAdjacentHTML("afterbegin", `<div class="loading">This clip can't play on this device</div>`); };
+    v.onclick = (ev) => {
+      ev.stopPropagation();
+      if (S.soundIdx === i && !v.muted) { if (v.paused) v.play(); else v.pause(); return; }
+      setSound(i, true);                                      // tap a video = listen to this one
+    };
+    v.onmouseenter = () => { if (S.sound && matchMedia("(hover: hover)").matches) setSound(i, false); };
+    v.onerror = async () => {
+      clearTimeout(slow);
+      const code = v.error ? v.error.code : 0;
+      let what = code === 3 ? "decode" : "load";
+      if (code === 4 && stream) {                             // server fine? then the phone can't play this format
+        try { const r = await fetch(url, { headers: { Range: "bytes=0-1" } }); if (r.ok) what = "decode"; } catch (x) {}
+      } else if (code === 4) what = "decode";
+      reportClip(e, what, String(code));
+      clearLd();
+      box.insertAdjacentHTML("afterbegin", `<div class="loading">${what === "decode" ? "This video can't play on this phone. You can still pick." : `Couldn't load this clip. <a href="#" style="color:var(--gold)">Try again</a>`}</div>`);
+      const a = box.querySelector(".loading a");
+      if (a) a.onclick = (ev2) => { ev2.preventDefault(); box.querySelector(".loading").remove(); mountMedia(e, i); };
+      S.watched[i] = 1e9;
+    };
     const ctl = box.querySelector(".ctl");
-    ctl.querySelector('[data-a="snd"]').onclick = (ev) => { ev.stopPropagation(); toggleSound(v, ctl); };
+    ctl.querySelector('[data-a="snd"]').onclick = (ev) => {
+      ev.stopPropagation();
+      if (S.soundIdx === i && !v.muted) { setSound(null, true); S.sound = false; localStorage.setItem("rr_sound", "0"); paintSoundBtn(); }
+      else setSound(i, true);
+    };
     ctl.querySelector('[data-a="fs"]').onclick = (ev) => { ev.stopPropagation(); fullscreen(v); };
   }).catch(() => {
     clearInterval(tick);
     if (!box.isConnected) return;
+    reportClip(e, "load", "mega+pc");
     const ld = box.querySelector(".loading");
     if (ld) { ld.style.animation = "none"; ld.innerHTML = `<span>Couldn't load this clip.<br><a href="#" style="color:var(--gold)">Try again</a></span>`;
       ld.querySelector("a").onclick = (ev) => { ev.preventDefault(); ld.innerHTML = "Loading…"; mountMedia(e, i); }; }
     S.watched[i] = 1e9;   // never block a pick because a clip failed
   });
+}
+// Sound: one video at a time. Turn it on once and it stays on: each matchup starts with the left (or top) video's
+// sound, hands over to the next one after it has played through, and tapping (or hovering on a computer) a video
+// switches to it.
+function cardVideos() { return [...document.querySelectorAll(".card")].map((c) => c.querySelector("video")); }
+function setSound(i, byUser) {
+  const vids = cardVideos();
+  vids.forEach((o, j) => { if (o && j !== i) o.muted = true; });
+  document.querySelectorAll(".chip-snd").forEach((c) => c.remove());
+  S.soundIdx = i;
+  if (byUser && i != null) { S.sound = true; localStorage.setItem("rr_sound", "1"); S.userPicked = true; }
+  const v = i == null ? null : vids[i];
+  if (v) {
+    v.muted = false; v.removeAttribute("muted");
+    const p = v.play();
+    if (p && p.catch) p.catch(() => {                        // this phone wants a tap first
+      v.muted = true; v.play().catch(() => {});
+      const box = v.closest(".media");
+      if (box && !box.querySelector(".chip-snd")) {
+        const b = document.createElement("button"); b.className = "chip-snd"; b.innerHTML = `${icon("sound")}<span>Tap for sound</span>`;
+        b.onclick = (ev) => { ev.stopPropagation(); setSound(i, true); };
+        box.appendChild(b);
+      }
+    });
+  }
+  document.querySelectorAll('.ctl [data-a="snd"]').forEach((b, j) => (b.innerHTML = icon(i === j && v && !v.muted ? "sound" : "mute")));
+  paintSoundBtn();
+}
+function onLoop(i) {
+  const vids = cardVideos();
+  if (vids[i]) vids[i]._loops = (vids[i]._loops || 0) + 1;
+  if (!S.sound || S.soundIdx !== i || S.userPicked) return;
+  const n = vids.length, next = (i + 1) % n;
+  if (vids[next] && vids[next].readyState >= 2) { setSound(next, false); vids[next].currentTime = 0; }
+}
+function paintSoundBtn() {
+  const b = $("#sndall");
+  if (b) { b.innerHTML = icon(S.sound ? "sound" : "mute"); b.classList.toggle("on", S.sound); b.setAttribute("aria-label", S.sound ? "Sound on" : "Sound off"); }
+}
+function toggleSoundAll() {
+  S.sound = !S.sound; localStorage.setItem("rr_sound", S.sound ? "1" : "0");
+  if (S.sound) { S.userPicked = false; setSound(S.soundIdx ?? 0, false); toast("Sound on: one video at a time. Tap a video to hear it."); }
+  else { setSound(null, false); toast("Sound off"); }
 }
 function blurFrom(v, box) {
   // No preview picture yet: paint the first frame, small, as the blurred background.
@@ -312,12 +411,6 @@ function showBigPlay(box, v) {
   const b = document.createElement("div"); b.className = "bigplay"; b.innerHTML = icon("play");
   b.onclick = (ev) => { ev.stopPropagation(); v.play(); b.remove(); };
   box.appendChild(b);
-}
-function toggleSound(v, ctl) {
-  const turnOn = v.muted;
-  document.querySelectorAll(".card video").forEach((o) => { o.muted = true; });
-  document.querySelectorAll('.ctl [data-a="snd"]').forEach((b) => (b.innerHTML = icon("mute")));
-  if (turnOn) { v.muted = false; v.play(); ctl.querySelector('[data-a="snd"]').innerHTML = icon("sound"); }
 }
 function fullscreen(v) {
   if (v.requestFullscreen) v.requestFullscreen().catch(() => v.webkitEnterFullscreen && v.webkitEnterFullscreen());
@@ -384,6 +477,7 @@ function swipe(arena) {
 // ------------------------------------------------------------------ picking
 async function choose(i) {
   if (S.busy) return;
+  S.pool.forEach((v) => { try { const p = v.play(); if (p && p.catch) p.catch(() => {}); } catch (x) {} });   // a tap: lets this phone play these with sound later
   const m = S.st.current;
   const e = m.entrants[i];
   if (m.advance > 1) {                                  // rank mode: 1st, 2nd…
